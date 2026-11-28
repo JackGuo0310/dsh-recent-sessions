@@ -64,8 +64,8 @@ window.__ModuleLoader__.load({
 const VERSION_META = Object.freeze(
   {
     "repoName": "@jackguo0310/dsh-recent-sessions",
-    "tag": "v0.5.14",
-    "describe": "v0.5.14",
+    "tag": "v0.6.0",
+    "describe": "v0.6.0",
     "commit": null
   }
 );
@@ -111,6 +111,7 @@ const VERSION_META = Object.freeze(
       ['feature.actions', 'feature.actions.text'],
       ['feature.notify', 'feature.notify.text'],
       ['feature.files', 'feature.files.text'],
+      ['feature.tools', 'feature.tools.text'],
     ];
 
     /** Pending-interaction kinds ui-workspace gives dedicated row presentation. */
@@ -1100,6 +1101,59 @@ const VERSION_META = Object.freeze(
       };
 
       /**
+       * Flip one model-facing tool switch.
+       *
+       * There is no permission handshake here — the Host registers the tool with
+       * a step-time condition, so the write is the whole action and the next
+       * model step already sees the new state.
+       * @param {string} field - the config field naming this tool.
+       */
+      const toggleTool = async (field) => {
+        if (!writable || isServed(field) !== true || noticeBusy) return;
+        const next = served[field] !== true;
+        setNoticeBusy(true);
+        const accepted = await saveValues({ [field]: next });
+        setNoticeBusy(false);
+        if (accepted !== true) {
+          setNotice('settings.failed');
+          return;
+        }
+        setNotice(next ? 'settings.toolOn' : 'settings.toolOff');
+      };
+
+      /**
+       * One labeled tool switch row.
+       * @param {string} field - the config field naming this tool.
+       * @param {string} titleKey - row title key.
+       * @param {string} descriptionKey - row description key.
+       * @returns {object} the row element.
+       */
+      const toolRow = (field, titleKey, descriptionKey) => jsxs('div', {
+        key: field,
+        className: 'dshRecentPage_row',
+        children: [
+          jsx('div', { key: 'text', children: [
+            jsx('div', { key: 'title', className: 'dshRecentPage_title', children: t(titleKey) }),
+            jsx('div', {
+              key: 'description',
+              className: 'dshRecentPage_description',
+              children: isServed(field) !== true ? t('settings.fieldPending') : t(descriptionKey),
+            }),
+          ] }),
+          jsx('button', {
+            key: 'switch',
+            type: 'button',
+            role: 'switch',
+            'aria-checked': served[field] === true ? 'true' : 'false',
+            'aria-label': t(titleKey),
+            className: 'dshRecentPage_switch',
+            disabled: !writable || noticeBusy || isServed(field) !== true,
+            onClick: () => { void toggleTool(field); },
+          }),
+        ],
+      });
+
+      /**
        * One labeled numeric preference row.
        * @param {object} row - row identity, bounds and change handler.
        * @returns {object} the row element.
@@ -1234,6 +1288,12 @@ const VERSION_META = Object.freeze(
               onClick: () => { void toggleNotify(); },
             }),
           ] }),
+          jsx('hr', { key: 'toolsDivider', className: 'dshRecentPage_divider' }),
+          // Model-facing tools. Both are off by default and each one lets an
+          // agent start work elsewhere, so the descriptions say what the tool
+          // does rather than naming the config field.
+          toolRow('toolsSessionMessage', 'settings.toolSendTitle', 'settings.toolSendDescription'),
+          toolRow('toolsCreateSession', 'settings.toolCreateTitle', 'settings.toolCreateDescription'),
           invalid.count || invalid.step || invalid.rows
             ? jsx('p', {
               key: 'invalid',
@@ -2335,6 +2395,8 @@ const VERSION_META = Object.freeze(
       'feature.notify.text': '后台会话跑完后发 Windows 桌面通知，默认关闭，可在下方开启。',
       'feature.files': '文件右键菜单',
       'feature.files.text': '回复里的文件引用可打开、定位、在右侧栏预览、用指定应用打开、另存为、复制路径或内容。',
+      'feature.tools': '智能体工具',
+      'feature.tools.text': '可选开启：向其他会话发消息、在指定工作区新建会话。默认关闭，见下方开关。',
       'settings.countTitle': '默认显示条数',
       'settings.countDescription': '「最近」在点击「展开更多」前收录的会话数量，最大 {max} 条。',
       'settings.stepTitle': '每次展开条数',
@@ -2348,6 +2410,12 @@ const VERSION_META = Object.freeze(
       'settings.notifyBlocked': '浏览器拒绝了通知权限。请点击地址栏左侧的站点图标，把「通知」改为「允许」，再回到这里开启。',
       'settings.notifyDenied': '通知权限已被拒绝。请点击地址栏左侧的站点图标，把「通知」改为「允许」，然后刷新页面。',
       'settings.notifyUnsupported': '当前浏览器不支持系统通知。',
+      'settings.toolSendTitle': 'session_send_message',
+      'settings.toolSendDescription': '让智能体向另一个会话发送消息（可跨工作区）。对方运行中会在下一个输入边界读到，空闲则直接开始一轮。只在需要时由你明确要求才会用。',
+      'settings.toolCreateTitle': 'workspace_create_session',
+      'settings.toolCreateDescription': '让智能体在指定工作区新建会话，并可附带第一条消息让它立即开工。工作区可按 id、名称或目录路径指定。',
+      'settings.toolOn': '已开启该工具',
+      'settings.toolOff': '已关闭该工具',
       'notify.done': '会话已完成',
       'notify.doneIn': '「{project}」的会话已完成',
       'file.loading': '正在检查文件…',
@@ -2439,6 +2507,8 @@ const VERSION_META = Object.freeze(
       'feature.notify.text': 'A Windows desktop notification when a background session finishes; off by default, switchable below.',
       'feature.files': 'File context menu',
       'feature.files.text': 'File references in replies open, reveal, preview in the right sidebar, open with a chosen app, save as, or copy the path or contents.',
+      'feature.tools': 'Agent tools',
+      'feature.tools.text': 'Opt-in: message another session, or open a new session in a named workspace. Off by default; see the switches below.',
       'settings.countTitle': 'Sessions collected',
       'settings.countDescription': 'How many sessions Recent lists before 「Show more」, up to {max}.',
       'settings.stepTitle': 'Rows per expansion',
@@ -2452,6 +2522,12 @@ const VERSION_META = Object.freeze(
       'settings.notifyBlocked': 'The browser refused the notification permission. Click the site icon left of the address bar, allow Notifications, then come back and turn this on again.',
       'settings.notifyDenied': 'Notifications are blocked for this site. Click the site icon left of the address bar, allow Notifications, then reload the page.',
       'settings.notifyUnsupported': 'This browser has no system notification support.',
+      'settings.toolSendTitle': 'session_send_message',
+      'settings.toolSendDescription': 'Let the agent send a message to another session, including one in a different workspace. A running recipient reads it at its next input boundary; an idle one starts a turn. Used only when you explicitly ask for it.',
+      'settings.toolCreateTitle': 'workspace_create_session',
+      'settings.toolCreateDescription': 'Let the agent open a new session in a named workspace, optionally with a first message so it starts working immediately. The workspace may be given by id, title, or directory path.',
+      'settings.toolOn': 'Tool enabled',
+      'settings.toolOff': 'Tool disabled',
       'notify.done': 'Session finished',
       'notify.doneIn': 'A session in “{project}” finished',
       'file.loading': 'Checking the file…',

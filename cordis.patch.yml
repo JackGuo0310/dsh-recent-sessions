@@ -25,3 +25,8 @@
         # Windows desktop toast when a background Session finishes. Default off;
         # the browser permission is requested from the settings-page gesture.
         desktopNotify: false
+        # Model-facing tools. Both default off: each lets an agent start work in
+        # another Session, which a deployment has to opt into. The settings page
+        # switches them on and off; the change applies to the next model step.
+        toolsSessionMessage: false
+        toolsCreateSession: false
