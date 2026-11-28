@@ -64,8 +64,8 @@ window.__ModuleLoader__.load({
 const VERSION_META = Object.freeze(
   {
     "repoName": "@jackguo0310/dsh-recent-sessions",
-    "tag": "v0.5.13",
-    "describe": "v0.5.13",
+    "tag": "v0.5.14",
+    "describe": "v0.5.14",
     "commit": null
   }
 );
@@ -99,6 +99,19 @@ const VERSION_META = Object.freeze(
     const PIN_STORAGE_KEY = 'dsh-recent-sessions:pins';
     /** Sort strategies offered by the header. One entry for now, by design. */
     const SORT_OPTIONS = [{ id: 'updated', labelKey: 'sort.updated' }];
+    /**
+     * What this plugin contributes, shown as a summary at the top of its
+     * settings page. Key pairs only: the copy lives in the dictionaries so it
+     * stays translated, and the list stays one screen tall.
+     */
+    const FEATURES = [
+      ['feature.recent', 'feature.recent.text'],
+      ['feature.batch', 'feature.batch.text'],
+      ['feature.pin', 'feature.pin.text'],
+      ['feature.actions', 'feature.actions.text'],
+      ['feature.notify', 'feature.notify.text'],
+      ['feature.files', 'feature.files.text'],
+    ];
 
     /** Pending-interaction kinds ui-workspace gives dedicated row presentation. */
     const PENDING_KINDS = {
@@ -187,6 +200,12 @@ const VERSION_META = Object.freeze(
       '.dshRecentPage_row{border-bottom:.5px solid var(--dsw-alias-border-l2);justify-content:space-between;align-items:center;gap:24px;padding:16px 0;display:flex}',
       '.dshRecentPage_title{font-size:14px;line-height:20px}',
       '.dshRecentPage_description{color:var(--dsw-alias-label-secondary);margin-top:4px;font-size:12px;line-height:18px}',
+      // Feature list: one row per capability, name then a short clause. Kept
+      // dense on purpose — it is a summary of what the plugin does, not a manual.
+      '.dshRecentPage_features{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}',
+      '.dshRecentPage_feature{display:flex;align-items:baseline;gap:10px;font-size:12px;line-height:18px}',
+      '.dshRecentPage_featureName{flex:none;min-width:76px;color:var(--dsw-alias-label-primary);font-weight:600}',
+      '.dshRecentPage_featureText{min-width:0;color:var(--dsw-alias-label-secondary)}',
       '.dshRecentPage_input{box-sizing:border-box;height:34px;width:96px;padding:0 12px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;font-variant-numeric:tabular-nums}',
       '.dshRecentPage_input:focus-visible{outline:none;border-color:var(--dsw-alias-state-business-primary)}',
       '.dshRecentPage_input[aria-invalid="true"]{border-color:var(--dsw-alias-state-error-primary)}',
@@ -1136,6 +1155,25 @@ const VERSION_META = Object.freeze(
             }),
           ] }),
           jsx('hr', { key: 'divider', className: 'dshRecentPage_divider' }),
+          // The summary sits above the preferences: it answers "what does this
+          // plugin do" before the page asks "how should it behave".
+          jsxs('div', { key: 'features', children: [
+            jsx('div', { key: 'title', className: 'dshRecentPage_title', children: t('feature.title') }),
+            jsx('ul', {
+              key: 'list',
+              className: 'dshRecentPage_features',
+              style: { marginTop: '10px' },
+              children: FEATURES.map(([nameKey, textKey]) => jsxs('li', {
+                key: nameKey,
+                className: 'dshRecentPage_feature',
+                children: [
+                  jsx('span', { key: 'name', className: 'dshRecentPage_featureName', children: t(nameKey) }),
+                  jsx('span', { key: 'text', className: 'dshRecentPage_featureText', children: t(textKey) }),
+                ],
+              })),
+            }),
+          ] }),
+          jsx('hr', { key: 'featuresDivider', className: 'dshRecentPage_divider' }),
           preference.status === 'ready' ? null : jsx('p', {
             key: 'unavailable',
             className: 'dshRecentPage_note',
@@ -2284,6 +2322,19 @@ const VERSION_META = Object.freeze(
       'status.compact.planReview': '计划待审',
       'status.compact.answer': '待回答',
       'settings.nav': '最近会话',
+      'feature.title': '本插件提供',
+      'feature.recent': '会话汇总',
+      'feature.recent.text': '侧边栏底部一个「最近」分组，跨全部工作区汇总近期会话，排除归档与子智能体会话。',
+      'feature.batch': '分批显示',
+      'feature.batch.text': '先显示默认条数，超出后点「再显示」按步长增加；列表高度按会话行数限制，超出滚动。',
+      'feature.pin': '本节置顶',
+      'feature.pin.text': '置顶只在「最近」内部排序，不写入 Harness 的置顶账本，不影响工作区里的顺序或标记。',
+      'feature.actions': '会话操作',
+      'feature.actions.text': '悬停或右键可置顶、重命名、分叉会话、归档会话、复制 Session ID。',
+      'feature.notify': '完成提醒',
+      'feature.notify.text': '后台会话跑完后发 Windows 桌面通知，默认关闭，可在下方开启。',
+      'feature.files': '文件右键菜单',
+      'feature.files.text': '回复里的文件引用可打开、定位、在右侧栏预览、用指定应用打开、另存为、复制路径或内容。',
       'settings.countTitle': '默认显示条数',
       'settings.countDescription': '「最近」在点击「展开更多」前收录的会话数量，最大 {max} 条。',
       'settings.stepTitle': '每次展开条数',
@@ -2375,6 +2426,19 @@ const VERSION_META = Object.freeze(
       'status.compact.planReview': 'Plan review',
       'status.compact.answer': 'Answer',
       'settings.nav': 'Recent Sessions',
+      'feature.title': 'What this plugin provides',
+      'feature.recent': 'Session roll-up',
+      'feature.recent.text': 'A Recent group at the bottom of the sidebar, collecting sessions across every workspace and leaving out archived and subagent ones.',
+      'feature.batch': 'Paged display',
+      'feature.batch.text': 'Shows the configured default count, then adds one step per "Show more" click; the height is capped in session rows and scrolls beyond that.',
+      'feature.pin': 'Scoped pinning',
+      'feature.pin.text': 'Pinning only reorders inside Recent; it never writes the Harness pin ledger, so workspace order and markers are untouched.',
+      'feature.actions': 'Session actions',
+      'feature.actions.text': 'On hover or right-click: pin, rename, fork, archive, and copy the Session ID.',
+      'feature.notify': 'Completion notice',
+      'feature.notify.text': 'A Windows desktop notification when a background session finishes; off by default, switchable below.',
+      'feature.files': 'File context menu',
+      'feature.files.text': 'File references in replies open, reveal, preview in the right sidebar, open with a chosen app, save as, or copy the path or contents.',
       'settings.countTitle': 'Sessions collected',
       'settings.countDescription': 'How many sessions Recent lists before 「Show more」, up to {max}.',
       'settings.stepTitle': 'Rows per expansion',
