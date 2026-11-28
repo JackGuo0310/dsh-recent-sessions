@@ -38,6 +38,12 @@ const runPowerShell = promisify(execFile);
 
 /** Shipped defaults and the accepted range of the user preferences. */
 export const Config = z.object({
+  /**
+   * Whether the 「最近」 section is shown in the sidebar foot at all. On by
+   * default; the client half reads it live, so switching it off hides the
+   * section without a reload.
+   */
+  recentEnabled: z.boolean().default(true).volatile(),
   /** Rows shown before the first 「展开更多」 action. */
   defaultCount: z.number().step(1).min(1).max(50).default(10).volatile(),
   /** Additional rows rendered by every 「展开更多」 action. */
@@ -389,6 +395,7 @@ export function apply(ctx, config) {
 
 /** Shipped defaults mirrored for the browser half's offline fallback. */
 export const DEFAULT_CONFIG = Object.freeze({
+  recentEnabled: true,
   defaultCount: 10,
   expandStep: 20,
   visibleRows: 5,

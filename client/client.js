@@ -64,8 +64,8 @@ window.__ModuleLoader__.load({
 const VERSION_META = Object.freeze(
   {
     "repoName": "@jackguo0310/dsh-recent-sessions",
-    "tag": "v0.6.0",
-    "describe": "v0.6.0",
+    "tag": "v0.6.1",
+    "describe": "v0.6.1",
     "commit": null
   }
 );
@@ -802,6 +802,11 @@ const VERSION_META = Object.freeze(
       const archived = useWorkspaces((state) => state.archivedSessionIds);
       const preference = usePreference((state) => state);
 
+      // The switch is read from the live form rather than baked in at
+      // registration time, so turning the section off (or back on) takes effect
+      // on the next render without reloading the plugin.
+      const enabled = preference?.value?.recentEnabled !== false;
+
       const maxCount = readNumber(preference, 'maxCount', FALLBACK_MAX);
       const defaultCount = Math.min(readNumber(preference, 'defaultCount', FALLBACK_COUNT), maxCount);
       const expandStep = Math.min(readNumber(preference, 'expandStep', FALLBACK_STEP), maxCount);
@@ -957,6 +962,10 @@ const VERSION_META = Object.freeze(
         }) : null,
       ] });
 
+      // Placed after every hook so the toggle never changes the hook order.
+      // The slot keeps the registration; an empty render reserves no space.
+      if (enabled !== true) return null;
+
       return jsx('div', {
         className: 'dshRecent_section',
         children: [head, expanded ? body : null],
@@ -1101,14 +1110,12 @@ const VERSION_META = Object.freeze(
       };
 
       /**
-       * Flip one model-facing tool switch.
-       *
-       * There is no permission handshake here — the Host registers the tool with
-       * a step-time condition, so the write is the whole action and the next
-       * model step already sees the new state.
-       * @param {string} field - the config field naming this tool.
+       * Flip one boolean preference. Used by every plain switch on this page —
+       * the section toggle and the two tool toggles — because none of them needs
+       * a permission handshake; the write is the whole action.
+       * @param {string} field - the config field the switch owns.
        */
-      const toggleTool = async (field) => {
+      const toggleField = async (field) => {
         if (!writable || isServed(field) !== true || noticeBusy) return;
         const next = served[field] !== true;
         setNoticeBusy(true);
@@ -1118,17 +1125,21 @@ const VERSION_META = Object.freeze(
           setNotice('settings.failed');
           return;
         }
-        setNotice(next ? 'settings.toolOn' : 'settings.toolOff');
+        // A tool flip reports itself; the section toggle only needs the generic
+        // acknowledgement, since its effect is visible immediately in the sidebar.
+        setNotice(field === 'recentEnabled'
+          ? (next ? 'settings.sectionOn' : 'settings.sectionOff')
+          : (next ? 'settings.toolOn' : 'settings.toolOff'));
       };
 
       /**
-       * One labeled tool switch row.
-       * @param {string} field - the config field naming this tool.
+       * One labeled boolean switch row.
+       * @param {string} field - the config field the switch owns.
        * @param {string} titleKey - row title key.
        * @param {string} descriptionKey - row description key.
        * @returns {object} the row element.
        */
-      const toolRow = (field, titleKey, descriptionKey) => jsxs('div', {
+      const switchRow = (field, titleKey, descriptionKey) => jsxs('div', {
         key: field,
         className: 'dshRecentPage_row',
         children: [
@@ -1148,7 +1159,7 @@ const VERSION_META = Object.freeze(
             'aria-label': t(titleKey),
             className: 'dshRecentPage_switch',
             disabled: !writable || noticeBusy || isServed(field) !== true,
-            onClick: () => { void toggleTool(field); },
+            onClick: () => { void toggleField(field); },
           }),
         ],
       });
@@ -1233,6 +1244,9 @@ const VERSION_META = Object.freeze(
             className: 'dshRecentPage_note',
             children: t('settings.unavailable'),
           }),
+          // First preference: whether the section exists at all. It sits above
+          // the sizing rows because switching it off makes all of them moot.
+          switchRow('recentEnabled', 'settings.sectionTitle', 'settings.sectionDescription'),
           numberRow({
             field: 'defaultCount',
             draftKey: 'count',
@@ -1292,8 +1306,8 @@ const VERSION_META = Object.freeze(
           // Model-facing tools. Both are off by default and each one lets an
           // agent start work elsewhere, so the descriptions say what the tool
           // does rather than naming the config field.
-          toolRow('toolsSessionMessage', 'settings.toolSendTitle', 'settings.toolSendDescription'),
-          toolRow('toolsCreateSession', 'settings.toolCreateTitle', 'settings.toolCreateDescription'),
+          switchRow('toolsSessionMessage', 'settings.toolSendTitle', 'settings.toolSendDescription'),
+          switchRow('toolsCreateSession', 'settings.toolCreateTitle', 'settings.toolCreateDescription'),
           invalid.count || invalid.step || invalid.rows
             ? jsx('p', {
               key: 'invalid',
@@ -2397,6 +2411,10 @@ const VERSION_META = Object.freeze(
       'feature.files.text': '回复里的文件引用可打开、定位、在右侧栏预览、用指定应用打开、另存为、复制路径或内容。',
       'feature.tools': '智能体工具',
       'feature.tools.text': '可选开启：向其他会话发消息、在指定工作区新建会话。默认关闭，见下方开关。',
+      'settings.sectionTitle': '显示「最近」分组',
+      'settings.sectionDescription': '关闭后侧边栏底部不再出现「最近」；其余设置保留，随时可以打开。改动立即生效。',
+      'settings.sectionOn': '已显示「最近」分组',
+      'settings.sectionOff': '已隐藏「最近」分组',
       'settings.countTitle': '默认显示条数',
       'settings.countDescription': '「最近」在点击「展开更多」前收录的会话数量，最大 {max} 条。',
       'settings.stepTitle': '每次展开条数',
@@ -2509,6 +2527,10 @@ const VERSION_META = Object.freeze(
       'feature.files.text': 'File references in replies open, reveal, preview in the right sidebar, open with a chosen app, save as, or copy the path or contents.',
       'feature.tools': 'Agent tools',
       'feature.tools.text': 'Opt-in: message another session, or open a new session in a named workspace. Off by default; see the switches below.',
+      'settings.sectionTitle': 'Show the Recent group',
+      'settings.sectionDescription': 'Turned off, the Recent group disappears from the sidebar foot. Every other setting is kept, so it can be switched back on at any time. The change applies immediately.',
+      'settings.sectionOn': 'Recent group shown',
+      'settings.sectionOff': 'Recent group hidden',
       'settings.countTitle': 'Sessions collected',
       'settings.countDescription': 'How many sessions Recent lists before 「Show more」, up to {max}.',
       'settings.stepTitle': 'Rows per expansion',

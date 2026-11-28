@@ -12,6 +12,9 @@
     - id: dsh-recent-sessions
       name: '@jackguo0310/dsh-recent-sessions'
       config:
+        # Show the 「最近」 section in the sidebar foot. On by default; the
+        # settings page switches it and the change is live.
+        recentEnabled: true
         # Default number of sessions shown before 「展开更多」. Users change it on
         # the 「最近会话」 settings page; this is the shipped fallback.
         defaultCount: 10
