@@ -64,8 +64,8 @@ window.__ModuleLoader__.load({
 const VERSION_META = Object.freeze(
   {
     "repoName": "@jackguo0310/dsh-recent-sessions",
-    "tag": "v0.8.5",
-    "describe": "v0.8.5",
+    "tag": "v0.8.6",
+    "describe": "v0.8.6",
     "commit": null
   }
 );
@@ -1435,6 +1435,19 @@ const VERSION_META = Object.freeze(
     }
 
     /**
+     * Notifications that are still on screen.
+     *
+     * Chrome closes a notification as soon as its `Notification` object becomes
+     * unreachable, so one created and dropped inside a helper never shows a
+     * banner: Windows records it (the Action Center entry appears) and the
+     * banner vanishes in the same instant. Holding the object until the platform
+     * reports it closed is what keeps the toast visible.
+     */
+    const liveNotices = new Set();
+    /** Bound the set if a browser never fires `close` for some banner. */
+    const MAX_LIVE_NOTICES = 20;
+
+    /**
      * Raise one Windows desktop toast for a finished background Session.
      *
      * The browser — not DSH — owns this surface: Windows renders it in the
@@ -1451,6 +1464,19 @@ const VERSION_META = Object.freeze(
           // again replaces its own banner instead of stacking a second one.
           tag: `dsh-recent-sessions:${String(sessionId)}`,
         });
+        liveNotices.add(notice);
+        while (liveNotices.size > MAX_LIVE_NOTICES) {
+          const oldest = liveNotices.values().next().value;
+          liveNotices.delete(oldest);
+          try {
+            oldest.close();
+          } catch {
+            // Already gone; dropping the reference is enough.
+          }
+        }
+        const forget = () => { liveNotices.delete(notice); };
+        notice.onclose = forget;
+        notice.onerror = forget;
         notice.onclick = () => {
           try {
             window.focus();
