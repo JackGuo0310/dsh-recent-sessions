@@ -175,11 +175,13 @@ async function copyFileToClipboard(request) {
  * Register the two optional Session tools this plugin can contribute.
  *
  * Both are gated through the `when` activation condition rather than being
- * registered and unregistered on every config write: `when` is evaluated once
- * per model step, so flipping the switch takes effect on the next step with no
- * reload. The Config fields are `.volatile()`, which Cordis updates in place
- * without restarting the plugin; reading the fiber's effective config at call
- * time is what makes the switch live.
+ * Both reach the model through a small included registry rather than a plain
+ * `register()` call: DSH 0.3 removed the step-time `{ when }` condition, so the
+ * gate lives in the registry's `get`/`getAll` answers instead. Those are read
+ * whenever a model step captures its tools, which is what makes a switch flip
+ * take effect on the next step with no reload. The Config fields are
+ * `.volatile()`, which Cordis updates in place, so the object read here carries
+ * the current values.
  * @param {object} ctx - the plugin fiber context, used to read the live config.
  * @param {object} scope - Cordis scope carrying `tools`, `sessionController`, and `workspaceRegistry`.
  * @param {object} config - the config this activation received.
@@ -337,26 +339,51 @@ function registerTools(ctx, scope, config) {
     },
   };
 
+  /** Each switch owns exactly one tool. */
+  const flagFor = new Map([
+    [sendTool.name, 'toolsSessionMessage'],
+    [createTool.name, 'toolsCreateSession'],
+  ]);
+
+  /** The definitions by name, in a stable order for `getAll`. */
+  const definitions = new Map([
+    [sendTool.name, sendTool],
+    [createTool.name, createTool],
+  ]);
+
   /**
-   * Register one tool without letting a name collision break the plugin.
-   *
-   * Another package can already own a name — the shipped `tool-session-control`
-   * row owns `session_send_message` when enabled. The registry throws on a
-   * duplicate, and a throw here would fail this plugin's Host fiber and take the
-   * whole sidebar down with it, so a collision only warns.
-   * @param {object} definition - the tool to register.
-   * @param {() => boolean} when - step-time activation condition.
+   * Whether one tool is switched on right now.
+   * @param {string} name - the tool's registered name.
+   * @returns {boolean} true while its Config flag is set.
    */
-  const registerOne = (definition, when) => {
-    try {
-      tools.register(definition, { when });
-    } catch (error) {
-      console.warn(`dsh-recent-sessions: tool "${definition.name}" not registered:`, error);
-    }
+  const enabled = (name) => live()[flagFor.get(name)] === true;
+
+  // The included registry keeps ownership of the definitions and answers every
+  // query itself, so a flip is visible the next time a step captures its tools.
+  // `include()` accepts the `get`/`getAll` pair structurally, which is why this
+  // plugin needs no import of `@deepseek-ai/dsh-tools`.
+  const source = {
+    /**
+     * Resolve one of this plugin's tools for a viewing scope.
+     * @param {string} name - entry name.
+     * @returns {object | undefined} the definition while its switch is on.
+     */
+    get: (name) => (enabled(name) ? definitions.get(name) : undefined),
+    /**
+     * List this plugin's enabled tools for a viewing scope.
+     * @returns {Array<object>} the definitions whose switches are on.
+     */
+    getAll: () => [...definitions.values()].filter((tool) => enabled(tool.name)),
   };
 
-  registerOne(sendTool, () => live().toolsSessionMessage === true);
-  registerOne(createTool, () => live().toolsCreateSession === true);
+  // A duplicate name — the shipped `tool-session-control` row owns
+  // `session_send_message` when enabled — must not take the whole plugin down,
+  // so a refused inclusion only warns and leaves the sidebar running.
+  try {
+    tools.include(source);
+  } catch (error) {
+    console.warn('dsh-recent-sessions: tools not included:', error);
+  }
 }
 
 /**

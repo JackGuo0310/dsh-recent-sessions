@@ -64,8 +64,8 @@ window.__ModuleLoader__.load({
 const VERSION_META = Object.freeze(
   {
     "repoName": "@jackguo0310/dsh-recent-sessions",
-    "tag": "v0.6.1",
-    "describe": "v0.6.1",
+    "tag": "v0.7.0",
+    "describe": "v0.7.0",
     "commit": null
   }
 );
@@ -1731,15 +1731,25 @@ const VERSION_META = Object.freeze(
       }
 
       /**
+       * The Host desktop namespace. DSH 0.3 moved these calls out of
+       * `remote.session` into their own `desktopFiles` namespace; the request
+       * and result shapes are unchanged.
+       * @returns {object | undefined} the namespace, when the Host serves one.
+       */
+      function desktopFiles() {
+        return service('remote.desktopFiles') ?? service('remote')?.desktopFiles;
+      }
+
+      /**
        * Whether the Host can hand a path to its desktop, read once per connection.
        * @returns {Promise<boolean>} the Host's answer, false when it cannot ask.
        */
       async function desktopAvailable() {
         if (desktop !== null) return desktop;
-        const remote = service('remote.session') ?? service('remote')?.session;
-        if (remote === undefined || typeof remote.canOpenWorkspacePath !== 'function') return false;
+        const remote = desktopFiles();
+        if (remote === undefined || typeof remote.canOpen !== 'function') return false;
         try {
-          const result = await remote.canOpenWorkspacePath();
+          const result = await remote.canOpen();
           desktop = result?.ok === true && result.value === true;
         } catch {
           desktop = false;
@@ -1860,12 +1870,12 @@ const VERSION_META = Object.freeze(
         }
         if (state.apps?.key === key && (state.apps.status === 'loading' || state.apps.status === 'failed')) return;
         publish({ apps: { key, status: 'loading', list: [] } });
-        const remote = service('remote.session') ?? service('remote')?.session;
+        const remote = desktopFiles();
         let list = [];
         let ok = false;
-        if (remote !== undefined && typeof remote.workspacePathApplications === 'function') {
+        if (remote !== undefined && typeof remote.applications === 'function') {
           try {
-            const result = await remote.workspacePathApplications({ path: state.resolved.absolutePath });
+            const result = await remote.applications({ path: state.resolved.absolutePath });
             if (result?.ok === true && Array.isArray(result.value)) {
               list = result.value;
               ok = true;
@@ -1996,7 +2006,7 @@ const VERSION_META = Object.freeze(
        * @returns {Promise<void>} after the action settled and its notice published.
        */
       async function run(session, resolved, target, id, applications) {
-        const remote = service('remote.session') ?? service('remote')?.session;
+        const remote = desktopFiles();
         const anchor = target?.element ?? null;
         if (id === FILE_MENU_ITEMS.copyPath) {
           const copied = await copyText(resolved.absolutePath);
@@ -2028,7 +2038,7 @@ const VERSION_META = Object.freeze(
           await copyFileToClipboard(resolved, anchor);
           return;
         }
-        if (remote === undefined || typeof remote.openWorkspacePath !== 'function') {
+        if (remote === undefined || typeof remote.open !== 'function') {
           notify(anchor, t('file.openFailed'), 'error');
           return;
         }
@@ -2041,7 +2051,7 @@ const VERSION_META = Object.freeze(
         }
         let opened = false;
         try {
-          const result = await remote.openWorkspacePath(request);
+          const result = await remote.open(request);
           opened = result?.ok === true;
         } catch {
           opened = false;
