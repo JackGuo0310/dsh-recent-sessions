@@ -124,7 +124,7 @@ DSH 0.3 移除了注册时的 `{ when }` 激活条件，这里改用注册表过
 ## 安装
 
 ```
-dsh plugin --profile <profile> add github:JackGuo0310/dsh-recent-sessions#v0.7.0
+dsh plugin --profile <profile> add github:JackGuo0310/dsh-recent-sessions#v0.7.1
 ```
 
 安装后重启 DSH。左侧栏工作区下方即出现「最近」分组；设置在 设置 →「最近会话」；助手回复里的文件引用可以右键。

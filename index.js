@@ -345,45 +345,73 @@ function registerTools(ctx, scope, config) {
     [createTool.name, 'toolsCreateSession'],
   ]);
 
-  /** The definitions by name, in a stable order for `getAll`. */
+  /** The definitions by name. */
   const definitions = new Map([
     [sendTool.name, sendTool],
     [createTool.name, createTool],
   ]);
 
-  /**
-   * Whether one tool is switched on right now.
-   * @param {string} name - the tool's registered name.
-   * @returns {boolean} true while its Config flag is set.
-   */
-  const enabled = (name) => live()[flagFor.get(name)] === true;
+  /** Live registrations, so a switch can dispose exactly what it started. */
+  const registered = new Map();
 
-  // The included registry keeps ownership of the definitions and answers every
-  // query itself, so a flip is visible the next time a step captures its tools.
-  // `include()` accepts the `get`/`getAll` pair structurally, which is why this
-  // plugin needs no import of `@deepseek-ai/dsh-tools`.
-  const source = {
-    /**
-     * Resolve one of this plugin's tools for a viewing scope.
-     * @param {string} name - entry name.
-     * @returns {object | undefined} the definition while its switch is on.
-     */
-    get: (name) => (enabled(name) ? definitions.get(name) : undefined),
-    /**
-     * List this plugin's enabled tools for a viewing scope.
-     * @returns {Array<object>} the definitions whose switches are on.
-     */
-    getAll: () => [...definitions.values()].filter((tool) => enabled(tool.name)),
+  /**
+   * Bring the registrations in line with the config.
+   *
+   * A name is registered only while its switch is on. `register()` is the call
+   * that notifies the root, which is why the gate lives here instead of in a
+   * step-time condition — 0.3 removed those. A duplicate name (the shipped
+   * `tool-session-control` row owns `session_send_message` when enabled) or any
+   * other refusal must not take the whole plugin down, so it only warns.
+   */
+  const sync = () => {
+    const config_ = live();
+    for (const [name, definition] of definitions) {
+      const wanted = config_[flagFor.get(name)] === true;
+      const live_ = registered.get(name);
+      if (wanted === (live_ !== undefined)) continue;
+      if (wanted) {
+        try {
+          registered.set(name, tools.register(definition));
+        } catch (error) {
+          console.warn(`dsh-recent-sessions: tool "${name}" not registered:`, error);
+        }
+      } else {
+        live_();
+        registered.delete(name);
+      }
+    }
   };
 
-  // A duplicate name — the shipped `tool-session-control` row owns
-  // `session_send_message` when enabled — must not take the whole plugin down,
-  // so a refused inclusion only warns and leaves the sidebar running.
-  try {
-    tools.include(source);
-  } catch (error) {
-    console.warn('dsh-recent-sessions: tools not included:', error);
-  }
+  // Every settings write lands as a config update on this fiber, so re-syncing
+  // from that event is what makes a flip take effect without a reload. The chain
+  // continues untouched: this listener only observes.
+  ctx.on('internal/update', (_fiber, _config, next) => {
+    // A waterfall listener must forward to `next()`; the argument is optional in
+    // some compositions, so an absent chain simply syncs and returns.
+    if (typeof next !== 'function') {
+      sync();
+      return undefined;
+    }
+    const result = next();
+    if (result === undefined) {
+      sync();
+      return undefined;
+    }
+    return Promise.resolve(result).then((value) => {
+      sync();
+      return value;
+    }, (reason) => {
+      // A failed update leaves the previous registrations in place; rethrowing
+      // keeps the failure visible to whoever wrote the config.
+      throw reason;
+    });
+  });
+
+  // Fibre teardown disposes the registrations with the context; clearing the
+  // map keeps a later sync from calling a stale disposer.
+  ctx.effect(() => () => { registered.clear(); }, 'dsh-recent-sessions: tools');
+
+  sync();
 }
 
 /**
