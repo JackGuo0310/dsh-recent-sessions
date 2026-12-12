@@ -69,20 +69,11 @@ export const Config = z.object({
    */
   desktopNotify: z.boolean().default(false).volatile(),
   /**
-   * Expose `session_send_message` so an agent can hand work or findings to
-   * another ordinary Session. Off by default: it lets one Session start work in
-   * another, which a deployment has to opt into.
-   */
-  toolsSessionMessage: z.boolean().default(false).volatile(),
-  /**
    * Expose `workspace_create_session` so an agent can open a new Session in a
    * named Workspace. Off by default for the same reason.
    */
   toolsCreateSession: z.boolean().default(false).volatile(),
 });
-
-/** Message one tool result carries when the caller has no Agent. */
-const NO_CALLER = 'This tool must be called by an agent.';
 
 /**
  * Read the live Workspace list, matching one caller-supplied reference.
@@ -219,77 +210,16 @@ function registerTools(ctx, config) {
    * must be read through this unwrapping.
    * @returns {object} live plugin config.
    */
-  const live = () => ctx.fiber?.effectiveConfig ?? config ?? {};
+  // `effectiveConfig` can be an empty object before the first volatile write
+  // publishes, so an object with no keys falls back to what activation received.
+  const live = () => {
+    const current = ctx.fiber?.effectiveConfig;
+    if (current !== undefined && current !== null && Object.keys(current).length > 0) return current;
+    return config ?? {};
+  };
   const tools = ctx.tools;
   const controller = ctx.sessionController;
   const registry = ctx.workspaceRegistry;
-
-  /**
-   * Deliver one steering message to another Session's inbox.
-   *
-   * This mirrors the shipped `session_send_message` behavior: the recipient
-   * reads it at its next input boundary when running, or starts a turn when
-   * idle; acceptance is the receipt, not a reply.
-   */
-  const sendTool = {
-    name: 'session_send_message',
-    description: 'Send a message to an independent session. Use this tool only when the user explicitly asks you to send a message to another session.',
-    parameters: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        session_id: { type: 'string', description: 'The target session ID.' },
-        message: { type: 'string', description: 'Nonblank message to deliver.' },
-      },
-      required: ['session_id', 'message'],
-    },
-    output: {
-      schema: {
-        type: 'object',
-        additionalProperties: false,
-        properties: { message_id: { type: 'string' } },
-        required: ['message_id'],
-      },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-    },
-    async execute(args, exec) {
-      const caller = exec.agent;
-      if (caller === undefined) throw new Error(NO_CALLER);
-      const message = typeof args.message === 'string' ? args.message : '';
-      if (message.trim() === '') throw new Error('message must contain non-whitespace text.');
-      const sessionId = typeof args.session_id === 'string' ? args.session_id.trim() : '';
-      if (sessionId === '') throw new Error('session_id must be a session identity.');
-      if (sessionId === caller.id) {
-        throw new Error('session_send_message requires another session.');
-      }
-      if (registry.archivedSessionIds.includes(sessionId)) {
-        throw new Error(`session "${sessionId}" is archived; unarchive it before sending a message.`);
-      }
-      const found = await controller.resolveAgent(sessionId);
-      if ('error' in found) {
-        const code = found.error?.code;
-        if (code === 'session/agent-busy') {
-          throw new Error(`session "${sessionId}" belongs to subagent routing and is not messageable.`);
-        }
-        throw new Error(`session "${sessionId}" is not available: ${String(code ?? found.error)}`);
-      }
-      exec.signal?.throwIfAborted();
-      // Re-check: the target can be archived while the cold restore runs.
-      if (registry.archivedSessionIds.includes(sessionId)) {
-        throw new Error(`session "${sessionId}" is archived; unarchive it before sending a message.`);
-      }
-      const requestId = randomUUID();
-      await controller.prompt({
-        requestId,
-        sessionId,
-        mode: 'steer',
-        // The sender is named in the text because this path carries no
-        // relay-source attribution of its own.
-        content: [{ type: 'text', text: `Session ${caller.id} sent a message: ` }, { type: 'text', text: message }],
-      }, exec.signal);
-      return { message_id: requestId };
-    },
-  };
 
   /**
    * Open a new Session in a named Workspace, optionally delivering its first
@@ -364,15 +294,20 @@ function registerTools(ctx, config) {
     },
   };
 
-  /** Each switch owns exactly one tool. */
+  /**
+   * Each switch owns exactly one tool.
+   *
+   * `session_send_message` is deliberately absent: the shipped
+   * `@deepseek-ai/dsh-tool-session-control` row already provides it, with
+   * sender attribution this path cannot reproduce, so the profile enables that
+   * row instead of carrying a second copy here.
+   */
   const flagFor = new Map([
-    [sendTool.name, 'toolsSessionMessage'],
     [createTool.name, 'toolsCreateSession'],
   ]);
 
   /** The definitions by name. */
   const definitions = new Map([
-    [sendTool.name, sendTool],
     [createTool.name, createTool],
   ]);
 
@@ -397,14 +332,12 @@ function registerTools(ctx, config) {
       if (wanted) {
         try {
           registered.set(name, tools.register(definition));
-          console.log(`[recent-sessions] registered ${name}`);
         } catch (error) {
           console.warn(`dsh-recent-sessions: tool "${name}" not registered:`, error);
         }
       } else {
         live_();
         registered.delete(name);
-        console.log(`[recent-sessions] unregistered ${name}`);
       }
     }
   };
@@ -446,29 +379,14 @@ function registerTools(ctx, config) {
  *
  * The sidebar, settings page and file menu all live in the Client half. This
  * half contributes the authenticated clipboard route used by the file menu's
- * 「复制文件」 entry, plus the two optional Session tools the settings page can
- * switch on. Every surface waits for the services it needs, so a composition
+ * 「复制文件」 entry, plus the optional `workspace_create_session` tool the
+ * settings page can switch on. Every surface waits for the services it needs, so a composition
  * without them mounts this plugin without that surface.
  * @param {object} ctx - Cordis host context.
  * @param {object} config - the resolved plugin config.
  */
 export function apply(ctx, config) {
-  // TEMPORARY DIAGNOSTIC: proves whether `apply` runs and what the toggle
-  // values look like at activation. Removed once the registration path is
-  // confirmed against a real start.
-  console.log('[recent-sessions] apply', JSON.stringify({
-    tools: typeof ctx.tools,
-    sessionController: typeof ctx.sessionController,
-    workspaceRegistry: typeof ctx.workspaceRegistry,
-    toolsSessionMessage: fieldOf(config, 'toolsSessionMessage'),
-    toolsCreateSession: fieldOf(config, 'toolsCreateSession'),
-    rawType: typeof config?.toolsSessionMessage,
-  }));
-  try {
-    registerTools(ctx, config);
-  } catch (error) {
-    console.error('[recent-sessions] registerTools threw:', error);
-  }
+  registerTools(ctx, config);
 
   ctx.inject(['connection'], (scope) => {
     try {
@@ -497,6 +415,5 @@ export const DEFAULT_CONFIG = Object.freeze({
   maxCount: 50,
   maxRows: 30,
   desktopNotify: false,
-  toolsSessionMessage: false,
   toolsCreateSession: false,
 });

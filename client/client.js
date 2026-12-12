@@ -64,8 +64,8 @@ window.__ModuleLoader__.load({
 const VERSION_META = Object.freeze(
   {
     "repoName": "@jackguo0310/dsh-recent-sessions",
-    "tag": "v0.7.4",
-    "describe": "v0.7.4",
+    "tag": "v0.8.0",
+    "describe": "v0.8.0",
     "commit": null
   }
 );
@@ -99,6 +99,11 @@ const VERSION_META = Object.freeze(
     const PIN_STORAGE_KEY = 'dsh-recent-sessions:pins';
     /** Sort strategies offered by the header. One entry for now, by design. */
     const SORT_OPTIONS = [{ id: 'updated', labelKey: 'sort.updated' }];
+    /**
+     * Loader row of the shipped `session_send_message` tool. The settings page
+     * switches this row rather than carrying its own copy of the tool.
+     */
+    const SEND_TOOL_ROW = 'tool-session-control';
     /**
      * What this plugin contributes, shown as a summary at the top of its
      * settings page. Key pairs only: the copy lives in the dictionaries so it
@@ -1165,6 +1170,67 @@ const VERSION_META = Object.freeze(
       });
 
       /**
+       * Whether the shipped `session_send_message` row is currently enabled.
+       *
+       * The tool itself is not ours: `@deepseek-ai/dsh-tool-session-control`
+       * ships with DSH and only needs its Loader row switched on. Reading that
+       * row rather than a plugin field keeps this switch honest — it reports
+       * what the runtime actually did, including a change made elsewhere.
+       */
+      const [sendRow, setSendRow] = useState({ status: 'loading', enabled: false });
+      useEffect(() => {
+        let live = true;
+        const manager = service('remote')?.pluginManager;
+        if (manager === undefined || typeof manager.listPlugins !== 'function') {
+          setSendRow({ status: 'unavailable', enabled: false });
+          return () => { live = false; };
+        }
+        manager.listPlugins()
+          .then((result) => {
+            if (live !== true) return;
+            if (result?.ok !== true) {
+              setSendRow({ status: 'unavailable', enabled: false });
+              return;
+            }
+            const row = (result.value?.plugins ?? []).find((item) => item.entryId === SEND_TOOL_ROW);
+            setSendRow(row === undefined
+              ? { status: 'missing', enabled: false }
+              : { status: 'ready', enabled: row.enabled === true });
+          })
+          .catch(() => {
+            if (live === true) setSendRow({ status: 'unavailable', enabled: false });
+          });
+        return () => { live = false; };
+      }, []);
+
+      /**
+       * Flip the shipped `session_send_message` row.
+       *
+       * This writes the row's `disabled` into the profile's own patch layer and
+       * reloads it, which is the same action the Plugins page performs; the tool
+       * then appears (or disappears) on the next model step.
+       */
+      const toggleSendTool = async () => {
+        if (sendRow.status !== 'ready' || noticeBusy) return;
+        const next = sendRow.enabled !== true;
+        setNoticeBusy(true);
+        let ok = false;
+        try {
+          const result = await service('remote').pluginManager.setPluginEnabled(SEND_TOOL_ROW, next);
+          ok = result?.ok === true;
+        } catch {
+          ok = false;
+        }
+        setNoticeBusy(false);
+        if (ok !== true) {
+          setNotice('settings.failed');
+          return;
+        }
+        setSendRow({ status: 'ready', enabled: next });
+        setNotice(next ? 'settings.toolOn' : 'settings.toolOff');
+      };
+
+      /**
        * One labeled numeric preference row.
        * @param {object} row - row identity, bounds and change handler.
        * @returns {object} the row element.
@@ -1303,10 +1369,35 @@ const VERSION_META = Object.freeze(
             }),
           ] }),
           jsx('hr', { key: 'toolsDivider', className: 'dshRecentPage_divider' }),
-          // Model-facing tools. Both are off by default and each one lets an
-          // agent start work elsewhere, so the descriptions say what the tool
-          // does rather than naming the config field.
-          switchRow('toolsSessionMessage', 'settings.toolSendTitle', 'settings.toolSendDescription'),
+          // The shipped tool, switched through its own Loader row. It is listed
+          // first because it is the one most people come here for, and because
+          // its state comes from the runtime rather than from this plugin's
+          // config, which the description makes explicit.
+          jsxs('div', { key: 'sendTool', className: 'dshRecentPage_row', children: [
+            jsx('div', { key: 'text', children: [
+              jsx('div', { key: 'title', className: 'dshRecentPage_title', children: t('settings.toolSendTitle') }),
+              jsx('div', {
+                key: 'description',
+                className: 'dshRecentPage_description',
+                children: sendRow.status === 'ready'
+                  ? t('settings.toolSendDescription')
+                  : t(sendRow.status === 'missing' ? 'settings.toolSendMissing' : 'settings.toolSendUnavailable'),
+              }),
+            ] }),
+            jsx('button', {
+              key: 'switch',
+              type: 'button',
+              role: 'switch',
+              'aria-checked': sendRow.enabled === true ? 'true' : 'false',
+              'aria-label': t('settings.toolSendTitle'),
+              className: 'dshRecentPage_switch',
+              disabled: sendRow.status !== 'ready' || noticeBusy,
+              onClick: () => { void toggleSendTool(); },
+            }),
+          ] }),
+          // One model-facing tool. It is off by default because it lets an agent
+          // start work elsewhere, so the description says what the tool does
+          // rather than naming the config field.
           switchRow('toolsCreateSession', 'settings.toolCreateTitle', 'settings.toolCreateDescription'),
           invalid.count || invalid.step || invalid.rows
             ? jsx('p', {
@@ -2420,7 +2511,7 @@ const VERSION_META = Object.freeze(
       'feature.files': '文件右键菜单',
       'feature.files.text': '回复里的文件引用可打开、定位、在右侧栏预览、用指定应用打开、另存为、复制路径或内容。',
       'feature.tools': '智能体工具',
-      'feature.tools.text': '可选开启：向其他会话发消息、在指定工作区新建会话。默认关闭，见下方开关。',
+      'feature.tools.text': '可选开启：在指定工作区新建会话。默认关闭，见下方开关。向其他会话发消息由 DSH 官方 session_send_message 提供。',
       'settings.sectionTitle': '显示「最近」分组',
       'settings.sectionDescription': '关闭后侧边栏底部不再出现「最近」；其余设置保留，随时可以打开。改动立即生效。',
       'settings.sectionOn': '已显示「最近」分组',
@@ -2439,7 +2530,13 @@ const VERSION_META = Object.freeze(
       'settings.notifyDenied': '通知权限已被拒绝。请点击地址栏左侧的站点图标，把「通知」改为「允许」，然后刷新页面。',
       'settings.notifyUnsupported': '当前浏览器不支持系统通知。',
       'settings.toolSendTitle': 'session_send_message',
-      'settings.toolSendDescription': '让智能体向另一个会话发送消息（可跨工作区）。对方运行中会在下一个输入边界读到，空闲则直接开始一轮。只在需要时由你明确要求才会用。',
+      'settings.toolSendDescription': '让智能体向另一个会话发送消息（可跨工作区）。对方运行中会在下一个输入边界读到，空闲则直接开始一轮。由 DSH 官方工具提供，这里开关的是它那一行；改完立即生效。',
+      'settings.toolSendMissing': '当前 DSH 没有 session_send_message 这一行，无法从这里开关。',
+      'settings.toolSendUnavailable': '插件管理器不可用，无法开关官方那一行。',
+      'settings.toolSendTitle': 'session_send_message',
+      'settings.toolSendDescription': 'Let the agent message another session, including one in a different workspace. A running recipient reads it at its next input boundary; an idle one starts a turn. Provided by the shipped tool — this switch enables its Loader row, and the change applies immediately.',
+      'settings.toolSendMissing': 'This DSH has no session_send_message row, so it cannot be switched from here.',
+      'settings.toolSendUnavailable': 'The plugin manager is unavailable, so the shipped row cannot be switched.',
       'settings.toolCreateTitle': 'workspace_create_session',
       'settings.toolCreateDescription': '让智能体在指定工作区新建会话，并可附带第一条消息让它立即开工。工作区可按 id、名称或目录路径指定。',
       'settings.toolOn': '已开启该工具',
@@ -2536,7 +2633,7 @@ const VERSION_META = Object.freeze(
       'feature.files': 'File context menu',
       'feature.files.text': 'File references in replies open, reveal, preview in the right sidebar, open with a chosen app, save as, or copy the path or contents.',
       'feature.tools': 'Agent tools',
-      'feature.tools.text': 'Opt-in: message another session, or open a new session in a named workspace. Off by default; see the switches below.',
+      'feature.tools.text': 'Opt-in: open a new session in a named workspace. Off by default; see the switch below. Messaging another session comes from the shipped session_send_message tool.',
       'settings.sectionTitle': 'Show the Recent group',
       'settings.sectionDescription': 'Turned off, the Recent group disappears from the sidebar foot. Every other setting is kept, so it can be switched back on at any time. The change applies immediately.',
       'settings.sectionOn': 'Recent group shown',
@@ -2554,8 +2651,6 @@ const VERSION_META = Object.freeze(
       'settings.notifyBlocked': 'The browser refused the notification permission. Click the site icon left of the address bar, allow Notifications, then come back and turn this on again.',
       'settings.notifyDenied': 'Notifications are blocked for this site. Click the site icon left of the address bar, allow Notifications, then reload the page.',
       'settings.notifyUnsupported': 'This browser has no system notification support.',
-      'settings.toolSendTitle': 'session_send_message',
-      'settings.toolSendDescription': 'Let the agent send a message to another session, including one in a different workspace. A running recipient reads it at its next input boundary; an idle one starts a turn. Used only when you explicitly ask for it.',
       'settings.toolCreateTitle': 'workspace_create_session',
       'settings.toolCreateDescription': 'Let the agent open a new session in a named workspace, optionally with a first message so it starts working immediately. The workspace may be given by id, title, or directory path.',
       'settings.toolOn': 'Tool enabled',

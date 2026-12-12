@@ -16,7 +16,7 @@
 - **会话操作**：鼠标移到任意行，右端依次出现「⋯」「归档」「置顶」三个按钮，与工作区会话行完全一致；「⋯」里是置顶 / 重命名 / 分叉会话 / 归档会话。
 - **行右键菜单**：任意「最近」行上右键（或聚焦后按菜单键 / `Shift+F10`），在指针处弹出与行尾「⋯」**同一个菜单**——同一份置顶、重命名、分叉、归档、复制 Session ID。见下节。
 - **文件右键菜单**：助手回复里被渲染成文件卡或文件链接的路径（行内 `@path` 引用、Markdown 文件链接、交付文件卡片、改动文件卡片的行），右键弹出 DSH 原生样式的文件菜单：打开文件、在资源管理器中打开、在右侧栏打开、打开方式、另存为…、复制路径、复制文件内容。左键行为不变。见下节。
-- **智能体工具（可选）**：设置页两个开关，分别开启 `session_send_message`（向其他会话发消息）与 `workspace_create_session`（在指定工作区新建会话）。默认关闭，改完立即生效。见下节。
+- **智能体工具（可选）**：设置页两个开关 —— `session_send_message`（向其他会话发消息，开关的是官方那一行）与 `workspace_create_session`（在指定工作区新建会话，本插件实现）。默认关闭，改完立即生效。见下节。
 
 ## 会话操作
 
@@ -90,22 +90,19 @@
 4. **每次展开条数**：整数，范围 1–50，默认 20，每次点击只增加这一批。
 5. **显示高度（会话条数）**：整数，范围 1–30，把该区域的高度限制为若干条会话。
 6. **完成提醒（Windows 桌面通知）**：开关，默认关闭，见上节。
-7. **session_send_message**：开关，默认关闭，见下节。
-8. **workspace_create_session**：开关，默认关闭，见下节。
+7. **workspace_create_session**：开关，默认关闭，见下节。
 
-偏好存在本插件 Loader 行的 `config` 里（`recentEnabled`、`defaultCount` / `expandStep` / `visibleRows`，上限 `maxCount` / `maxRows`，以及三个开关 `desktopNotify` / `toolsSessionMessage` / `toolsCreateSession`），由 Host 的 `Config` schema 声明，所以用户覆盖能在插件升级后保留。Host 尚未加载某个字段时（例如改完 Host 半还没重启），该字段标为不可用，而不是让整次保存失败。
+偏好存在本插件 Loader 行的 `config` 里（`recentEnabled`、`defaultCount` / `expandStep` / `visibleRows`，上限 `maxCount` / `maxRows`，以及 `desktopNotify` / `toolsCreateSession` 两个开关），由 Host 的 `Config` schema 声明，所以用户覆盖能在插件升级后保留。Host 尚未加载某个字段时（例如改完 Host 半还没重启），该字段标为不可用，而不是让整次保存失败。
 
 ## 智能体工具（可选）
 
-设置页底部两个开关各控制一个**模型可见的工具**。两者默认关闭：它们都会让一个会话在别处开始干活，属于需要明确开启的能力。
+### session_send_message —— 官方工具，本插件只提供开关
 
-### session_send_message
+「向另一个会话发消息」用 DSH 自带的 `@deepseek-ai/dsh-tool-session-control`：它提供同名工具，而且带**发送方归因**（收件方看到的是有来源的 relay 消息，而不是正文里的一句手写前缀）。本插件不再重复实现。
 
-让智能体把消息投递给另一个普通会话，可以跨工作区、跨目录。对方正在运行就在下一个输入边界读到，空闲则直接开始一轮；投递成功即返回，**不等回复**。
+它在 `dsh-web-app` 的 bundle 里默认 `disabled: true`。设置页的那个开关通过插件管理器的 `setPluginEnabled('tool-session-control', …)` 把它打开或关闭 —— 和「插件」页里点开关是同一个动作：写进 profile 的补丁层、重载该行，**改完立即生效**。开关的当前状态从运行时读取，所以你在别处改过它，这里也会如实显示。
 
-- 只发送、不读取回复；回执里的 `message_id` 表示对方收件箱已接受，不代表执行或回复。
-- 目标是自己、已归档、或属于子智能体路由的会话会被拒绝，并给出原因。
-- 与 DSH 自带的同名工具有相同的名字与语义。如果另外启用了官方 `tool-session-control` 行，两边会抢同一个名字，本插件这一份注册失败时只打一条警告，不会拖垮插件。
+三个名字不是一回事，容易混：Loader 行 id 是 `tool-session-control`，包名是 `@deepseek-ai/dsh-tool-session-control`，对模型可见的工具名才是 `session_send_message`。
 
 ### workspace_create_session
 
@@ -117,14 +114,14 @@
 
 ### 热重载
 
-两个工具经由一个小型注册表加入 `ctx.tools`，开关的判断放在该注册表的 `get` / `getAll` 里，而不是注册时写死。DSH 每个模型步抓取工具清单时都会重新问这两个方法，所以开关**改完立即生效**，下一个模型步就能看到（或看不到）该工具，不需要重启，也不需要重载插件。
+`workspace_create_session` 在插件自己的作用域里用 `ctx.tools.register()` 注册；开关关闭时注销、开启时重新注册，由插件的配置更新事件驱动。注册与注销本身会通知工具根，所以开关**改完立即生效**，下一个模型步就能看到（或看不到）该工具，不需要重启，也不需要重载插件。
 
-DSH 0.3 移除了注册时的 `{ when }` 激活条件，这里改用注册表过滤正是为了保留这个行为。
+两处坑值得记住：DSH 0.3 移除了注册时的 `{ when }` 激活条件，开关必须自己管理注册/注销；`.volatile()` 字段在 Host 侧是 `{ get() }` 冻结引用，直接与 `true` 比较永远是 false，必须经 `.get()` 解包。
 
 ## 安装
 
 ```
-dsh plugin --profile <profile> add github:JackGuo0310/dsh-recent-sessions#v0.7.4
+dsh plugin --profile <profile> add github:JackGuo0310/dsh-recent-sessions#v0.8.0
 ```
 
 安装后重启 DSH。左侧栏工作区下方即出现「最近」分组；设置在 设置 →「最近会话」；助手回复里的文件引用可以右键。
