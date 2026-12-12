@@ -64,8 +64,8 @@ window.__ModuleLoader__.load({
 const VERSION_META = Object.freeze(
   {
     "repoName": "@jackguo0310/dsh-recent-sessions",
-    "tag": "v0.8.1",
-    "describe": "v0.8.1",
+    "tag": "v0.8.2",
+    "describe": "v0.8.2",
     "commit": null
   }
 );
@@ -1007,11 +1007,16 @@ const VERSION_META = Object.freeze(
       };
       const maxCount = readNumber(preference, 'maxCount', FALLBACK_MAX);
       const maxRows = readNumber(preference, 'maxRows', FALLBACK_MAX_ROWS);
-      const writable = preference.status === 'ready' && preference.writable;
+      // 0.3's ConfigFormSnapshot carries no `writable` flag: a section is either
+      // ready (the Host serves it, so a write is accepted) or unavailable.
+      // Reading the removed field left every control disabled and the page blank.
+      const writable = preference.status === 'ready';
       // A field absent from the served form is one the running Host does not know
       // yet, so it is shown as unavailable rather than silently ignored.
       const served = preference.value ?? {};
-      const isServed = (field) => Object.hasOwn(served, field);
+      // While the section is still loading there is nothing to compare against;
+      // treating that as "not served" made every row claim the Host was behind.
+      const isServed = (field) => preference.status !== 'ready' || Object.hasOwn(served, field);
       const [draft, setDraft] = useState({
         count: String(stored.defaultCount),
         step: String(stored.expandStep),
@@ -1305,11 +1310,13 @@ const VERSION_META = Object.freeze(
             }),
           ] }),
           jsx('hr', { key: 'featuresDivider', className: 'dshRecentPage_divider' }),
-          preference.status === 'ready' ? null : jsx('p', {
+          // Only a namespace the Host does not serve is worth a warning; a
+          // section still loading renders its rows disabled instead.
+          preference.status === 'unavailable' ? jsx('p', {
             key: 'unavailable',
             className: 'dshRecentPage_note',
             children: t('settings.unavailable'),
-          }),
+          }) : null,
           // First preference: whether the section exists at all. It sits above
           // the sizing rows because switching it off makes all of them moot.
           switchRow('recentEnabled', 'settings.sectionTitle', 'settings.sectionDescription'),
