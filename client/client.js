@@ -64,8 +64,8 @@ window.__ModuleLoader__.load({
 const VERSION_META = Object.freeze(
   {
     "repoName": "@jackguo0310/dsh-recent-sessions",
-    "tag": "v0.8.4",
-    "describe": "v0.8.4",
+    "tag": "v0.8.5",
+    "describe": "v0.8.5",
     "commit": null
   }
 );
@@ -1146,34 +1146,48 @@ const VERSION_META = Object.freeze(
 
       /**
        * One labeled boolean switch row.
-       * @param {string} field - the config field the switch owns.
-       * @param {string} titleKey - row title key.
-       * @param {string} descriptionKey - row description key.
+       *
+       * Every switch on this page renders through here, including the one that
+       * drives a shipped Loader row instead of a plugin field — one shape, so a
+       * new switch cannot end up looking or behaving differently.
+       * @param {object} row - switch identity and state.
        * @returns {object} the row element.
        */
-      const switchRow = (field, titleKey, descriptionKey) => jsxs('div', {
-        key: field,
+      const toggleRow = ({ key, titleKey, description, checked, disabled, onToggle }) => jsxs('div', {
+        key,
         className: 'dshRecentPage_row',
         children: [
           jsx('div', { key: 'text', children: [
             jsx('div', { key: 'title', className: 'dshRecentPage_title', children: t(titleKey) }),
-            jsx('div', {
-              key: 'description',
-              className: 'dshRecentPage_description',
-              children: isServed(field) !== true ? t('settings.fieldPending') : t(descriptionKey),
-            }),
+            jsx('div', { key: 'description', className: 'dshRecentPage_description', children: description }),
           ] }),
           jsx('button', {
             key: 'switch',
             type: 'button',
             role: 'switch',
-            'aria-checked': served[field] === true ? 'true' : 'false',
+            'aria-checked': checked === true ? 'true' : 'false',
             'aria-label': t(titleKey),
             className: 'dshRecentPage_switch',
-            disabled: !writable || noticeBusy || isServed(field) !== true,
-            onClick: () => { void toggleField(field); },
+            disabled: disabled === true,
+            onClick: () => { void onToggle(); },
           }),
         ],
+      });
+
+      /**
+       * One config-backed switch.
+       * @param {string} field - the config field the switch owns.
+       * @param {string} titleKey - row title key.
+       * @param {string} descriptionKey - row description key.
+       * @returns {object} the row element.
+       */
+      const switchRow = (field, titleKey, descriptionKey) => toggleRow({
+        key: field,
+        titleKey,
+        description: isServed(field) !== true ? t('settings.fieldPending') : t(descriptionKey),
+        checked: served[field] === true,
+        disabled: !writable || noticeBusy || isServed(field) !== true,
+        onToggle: () => toggleField(field),
       });
 
       /**
@@ -1188,37 +1202,7 @@ const VERSION_META = Object.freeze(
         (listener) => pluginManagerBridge.subscribe(listener),
         () => pluginManagerBridge.get(),
       );
-      const [sendRow, setSendRow] = useState({ status: 'loading', enabled: false });
-      useEffect(() => {
-        let live = true;
-        const manager = bridge.manager;
-        if (bridge.status !== 'ready' || manager === undefined || typeof manager.listPlugins !== 'function') {
-          setSendRow({ status: bridge.status === 'ready' ? 'unavailable' : 'pending', enabled: false });
-          return () => { live = false; };
-        }
-        manager.listPlugins()
-          .then((result) => {
-            if (live !== true) return;
-            if (result?.ok !== true) {
-              setSendRow({ status: 'unavailable', enabled: false });
-              return;
-            }
-            // `listPlugins` answers the row array directly. A bundle-contributed
-            // row can also carry a namespaced entry id, so the package name is
-            // the tie-breaker rather than a second guess at the id format.
-            const rows = Array.isArray(result.value) ? result.value : [];
-            const row = rows.find((item) => item.entryId === SEND_TOOL_ROW)
-              ?? rows.find((item) => String(item.entryId ?? '').endsWith(`:${SEND_TOOL_ROW}`))
-              ?? rows.find((item) => item.moduleName === SEND_TOOL_MODULE);
-            setSendRow(row === undefined
-              ? { status: 'missing', enabled: false }
-              : { status: 'ready', enabled: row.enabled === true, entryId: row.entryId });
-          })
-          .catch(() => {
-            if (live === true) setSendRow({ status: 'unavailable', enabled: false });
-          });
-        return () => { live = false; };
-      }, [bridge]);
+      const sendRow = bridge;
 
       /**
        * Flip the shipped `session_send_message` row.
@@ -1229,11 +1213,12 @@ const VERSION_META = Object.freeze(
        */
       const toggleSendTool = async () => {
         if (sendRow.status !== 'ready' || noticeBusy) return;
-        const next = sendRow.enabled !== true;
+        const next = sendRow.row?.enabled !== true;
         setNoticeBusy(true);
         let ok = false;
         try {
-          const result = await pluginManagerBridge.get().manager.setPluginEnabled(sendRow.entryId, next);
+          const result = await pluginManagerBridge.get().manager
+            .setPluginEnabled(sendRow.row.entryId, next);
           ok = result?.ok === true;
         } catch {
           ok = false;
@@ -1243,7 +1228,10 @@ const VERSION_META = Object.freeze(
           setNotice('settings.failed');
           return;
         }
-        setSendRow({ status: 'ready', enabled: next });
+        pluginManagerBridge.set({
+          ...pluginManagerBridge.get(),
+          row: { ...sendRow.row, enabled: next },
+        });
         setNotice(next ? 'settings.toolOn' : 'settings.toolOff');
       };
 
@@ -1388,36 +1376,20 @@ const VERSION_META = Object.freeze(
             }),
           ] }),
           jsx('hr', { key: 'toolsDivider', className: 'dshRecentPage_divider' }),
-          // The shipped tool, switched through its own Loader row. It is listed
-          // first because it is the one most people come here for, and because
-          // its state comes from the runtime rather than from this plugin's
-          // config, which the description makes explicit.
-          jsxs('div', { key: 'sendTool', className: 'dshRecentPage_row', children: [
-            jsx('div', { key: 'text', children: [
-              jsx('div', { key: 'title', className: 'dshRecentPage_title', children: t('settings.toolSendTitle') }),
-              jsx('div', {
-                key: 'description',
-                className: 'dshRecentPage_description',
-                // `pending` keeps the normal copy: the row simply waits for the
-                // plugin manager, and only a real absence earns a warning.
-                children: sendRow.status === 'missing'
-                  ? t('settings.toolSendMissing')
-                  : sendRow.status === 'unavailable'
-                    ? t('settings.toolSendUnavailable')
-                    : t('settings.toolSendDescription'),
-              }),
-            ] }),
-            jsx('button', {
-              key: 'switch',
-              type: 'button',
-              role: 'switch',
-              'aria-checked': sendRow.enabled === true ? 'true' : 'false',
-              'aria-label': t('settings.toolSendTitle'),
-              className: 'dshRecentPage_switch',
-              disabled: sendRow.status !== 'ready' || noticeBusy,
-              onClick: () => { void toggleSendTool(); },
-            }),
-          ] }),
+          // The shipped tool, switched through its own Loader row. Rendered by
+          // the shared switch so it cannot drift from the others.
+          toggleRow({
+            key: 'sendTool',
+            titleKey: 'settings.toolSendTitle',
+            description: sendRow.status === 'missing'
+              ? t('settings.toolSendMissing')
+              : sendRow.status === 'unavailable'
+                ? t('settings.toolSendUnavailable')
+                : t('settings.toolSendDescription'),
+            checked: sendRow.row?.enabled === true,
+            disabled: sendRow.status !== 'ready' || noticeBusy,
+            onToggle: toggleSendTool,
+          }),
           // One model-facing tool. It is off by default because it lets an agent
           // start work elsewhere, so the description says what the tool does
           // rather than naming the config field.
@@ -2729,7 +2701,7 @@ const VERSION_META = Object.freeze(
      * no plugin manager, and reports that state honestly.
      */
     const pluginManagerBridge = {
-      state: { status: 'loading', manager: undefined },
+      state: { status: 'loading', manager: undefined, row: undefined },
       listeners: new Set(),
       get() {
         return this.state;
@@ -2737,6 +2709,22 @@ const VERSION_META = Object.freeze(
       set(next) {
         this.state = next;
         for (const listener of this.listeners) listener();
+      },
+      /**
+       * Ask the manager which row ships {@link SEND_TOOL_ROW}.
+       *
+       * `listPlugins` answers the row array directly; a bundle-contributed row
+       * may carry a namespaced entry id, so the package name is the fallback.
+       * @returns {Promise<object|undefined>} the row, or undefined.
+       */
+      async findRow() {
+        const { manager } = this.state;
+        if (manager === undefined || typeof manager.listPlugins !== 'function') return undefined;
+        const result = await manager.listPlugins();
+        const rows = result?.ok === true && Array.isArray(result.value) ? result.value : [];
+        return rows.find((item) => item.entryId === SEND_TOOL_ROW)
+          ?? rows.find((item) => String(item.entryId ?? '').endsWith(`:${SEND_TOOL_ROW}`))
+          ?? rows.find((item) => item.moduleName === SEND_TOOL_MODULE);
       },
       subscribe(listener) {
         this.listeners.add(listener);
@@ -2747,36 +2735,38 @@ const VERSION_META = Object.freeze(
     // ------------------------------------------------------------------ body
 
     /** Services used by the browser half. */
-    const inject = ['slots', 'locale', 'uiWorkspace', 'configForms', 'sessions'];
+  const inject = ['slots', 'locale', 'uiWorkspace', 'configForms', 'sessions'];
+  // Declared rather than reached for: reading `.pluginManager` off the `remote`
+  // service throws unless the dependency is declared, and that throw happens
+  // inside a slot render. Same declaration the shipped plugin page uses.
+  inject.push('remote.pluginManager');
 
     /**
      * Mount both surfaces.
      * @param {object} ctx - Client Cordis context.
      */
     function apply(ctx) {
-      // Lazy, so a composition without the plugin manager still mounts every
-      // other surface here; only the shipped-tool switch reports it missing.
+      // The dependency is declared above, so this read is allowed and already
+      // settled by the time `apply` runs.
       try {
-        ctx.inject(['remote.pluginManager'], (scope) => {
-          try {
-            pluginManagerBridge.set({ status: 'ready', manager: scope.remote.pluginManager });
-          } catch {
-            pluginManagerBridge.set({ status: 'unavailable', manager: undefined });
-          }
-        });
+        const manager = ctx.get('remote')?.pluginManager;
+        if (manager === undefined) {
+          pluginManagerBridge.set({ status: 'unavailable', manager: undefined, row: undefined });
+        } else {
+          pluginManagerBridge.set({ status: 'loading', manager, row: undefined });
+          // Resolved once, here, so the page renders the real state instead of
+          // needing its own effect to learn it.
+          pluginManagerBridge.findRow().then((row) => {
+            pluginManagerBridge.set(row === undefined
+              ? { status: 'missing', manager, row: undefined }
+              : { status: 'ready', manager, row });
+          }, () => {
+            pluginManagerBridge.set({ status: 'unavailable', manager, row: undefined });
+          });
+        }
       } catch {
-        pluginManagerBridge.set({ status: 'unavailable', manager: undefined });
+        pluginManagerBridge.set({ status: 'unavailable', manager: undefined, row: undefined });
       }
-      // A composition that never serves the dependency would otherwise leave the
-      // switch waiting forever; report it as unavailable instead.
-      ctx.effect(() => {
-        const settle = setTimeout(() => {
-          if (pluginManagerBridge.get().status === 'loading') {
-            pluginManagerBridge.set({ status: 'unavailable', manager: undefined });
-          }
-        }, 5000);
-        return () => clearTimeout(settle);
-      }, 'dsh-recent-sessions: plugin manager probe');
       ctx.effect(() => {
         ensureStyles();
         return ctx.locale.register(NS, { zh, en });
