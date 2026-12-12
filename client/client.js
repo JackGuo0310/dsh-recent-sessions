@@ -64,8 +64,8 @@ window.__ModuleLoader__.load({
 const VERSION_META = Object.freeze(
   {
     "repoName": "@jackguo0310/dsh-recent-sessions",
-    "tag": "v0.8.3",
-    "describe": "v0.8.3",
+    "tag": "v0.8.4",
+    "describe": "v0.8.4",
     "commit": null
   }
 );
@@ -104,6 +104,8 @@ const VERSION_META = Object.freeze(
      * switches this row rather than carrying its own copy of the tool.
      */
     const SEND_TOOL_ROW = 'tool-session-control';
+    /** Package that ships {@link SEND_TOOL_ROW}; the row id may be namespaced. */
+    const SEND_TOOL_MODULE = '@deepseek-ai/dsh-tool-session-control';
     /**
      * What this plugin contributes, shown as a summary at the top of its
      * settings page. Key pairs only: the copy lives in the dictionaries so it
@@ -1201,10 +1203,16 @@ const VERSION_META = Object.freeze(
               setSendRow({ status: 'unavailable', enabled: false });
               return;
             }
-            const row = (result.value?.plugins ?? []).find((item) => item.entryId === SEND_TOOL_ROW);
+            // `listPlugins` answers the row array directly. A bundle-contributed
+            // row can also carry a namespaced entry id, so the package name is
+            // the tie-breaker rather than a second guess at the id format.
+            const rows = Array.isArray(result.value) ? result.value : [];
+            const row = rows.find((item) => item.entryId === SEND_TOOL_ROW)
+              ?? rows.find((item) => String(item.entryId ?? '').endsWith(`:${SEND_TOOL_ROW}`))
+              ?? rows.find((item) => item.moduleName === SEND_TOOL_MODULE);
             setSendRow(row === undefined
               ? { status: 'missing', enabled: false }
-              : { status: 'ready', enabled: row.enabled === true });
+              : { status: 'ready', enabled: row.enabled === true, entryId: row.entryId });
           })
           .catch(() => {
             if (live === true) setSendRow({ status: 'unavailable', enabled: false });
@@ -1225,7 +1233,7 @@ const VERSION_META = Object.freeze(
         setNoticeBusy(true);
         let ok = false;
         try {
-          const result = await pluginManagerBridge.get().manager.setPluginEnabled(SEND_TOOL_ROW, next);
+          const result = await pluginManagerBridge.get().manager.setPluginEnabled(sendRow.entryId, next);
           ok = result?.ok === true;
         } catch {
           ok = false;
@@ -2548,10 +2556,6 @@ const VERSION_META = Object.freeze(
       'settings.toolSendDescription': '让智能体向另一个会话发送消息（可跨工作区）。对方运行中会在下一个输入边界读到，空闲则直接开始一轮。由 DSH 官方工具提供，这里开关的是它那一行；改完立即生效。',
       'settings.toolSendMissing': '当前 DSH 没有 session_send_message 这一行，无法从这里开关。',
       'settings.toolSendUnavailable': '插件管理器不可用，无法开关官方那一行。',
-      'settings.toolSendTitle': 'session_send_message',
-      'settings.toolSendDescription': 'Let the agent message another session, including one in a different workspace. A running recipient reads it at its next input boundary; an idle one starts a turn. Provided by the shipped tool — this switch enables its Loader row, and the change applies immediately.',
-      'settings.toolSendMissing': 'This DSH has no session_send_message row, so it cannot be switched from here.',
-      'settings.toolSendUnavailable': 'The plugin manager is unavailable, so the shipped row cannot be switched.',
       'settings.toolCreateTitle': 'workspace_create_session',
       'settings.toolCreateDescription': '让智能体在指定工作区新建会话，并可附带第一条消息让它立即开工。工作区可按 id、名称或目录路径指定。',
       'settings.toolOn': '已开启该工具',
@@ -2668,6 +2672,10 @@ const VERSION_META = Object.freeze(
       'settings.notifyUnsupported': 'This browser has no system notification support.',
       'settings.toolCreateTitle': 'workspace_create_session',
       'settings.toolCreateDescription': 'Let the agent open a new session in a named workspace, optionally with a first message so it starts working immediately. The workspace may be given by id, title, or directory path.',
+      'settings.toolSendTitle': 'session_send_message',
+      'settings.toolSendDescription': 'Let the agent message another session, including one in a different workspace. A running recipient reads it at its next input boundary; an idle one starts a turn. Provided by the shipped tool — this switch enables its Loader row, and the change applies immediately.',
+      'settings.toolSendMissing': 'This DSH has no session_send_message row, so it cannot be switched from here.',
+      'settings.toolSendUnavailable': 'The plugin manager is unavailable, so the shipped row cannot be switched.',
       'settings.toolOn': 'Tool enabled',
       'settings.toolOff': 'Tool disabled',
       'notify.done': 'Session finished',
@@ -2759,6 +2767,16 @@ const VERSION_META = Object.freeze(
       } catch {
         pluginManagerBridge.set({ status: 'unavailable', manager: undefined });
       }
+      // A composition that never serves the dependency would otherwise leave the
+      // switch waiting forever; report it as unavailable instead.
+      ctx.effect(() => {
+        const settle = setTimeout(() => {
+          if (pluginManagerBridge.get().status === 'loading') {
+            pluginManagerBridge.set({ status: 'unavailable', manager: undefined });
+          }
+        }, 5000);
+        return () => clearTimeout(settle);
+      }, 'dsh-recent-sessions: plugin manager probe');
       ctx.effect(() => {
         ensureStyles();
         return ctx.locale.register(NS, { zh, en });
