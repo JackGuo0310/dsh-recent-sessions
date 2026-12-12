@@ -27,8 +27,16 @@ import z from '@deepseek-ai/schemastery';
 /** Stable Cordis plugin name; matches the row id in cordis.patch.yml. */
 export const name = 'dsh-recent-sessions';
 
-/** No host services are required to mount; the clipboard route waits for `connection`. */
-export const inject = [];
+/**
+ * Services the Host half needs.
+ *
+ * These are declared at plugin level, not waited for through `ctx.inject`: every
+ * shipped tool package registers from its own `apply`, and a registration made
+ * inside a child fiber's callback does not reach the root registry the Agent
+ * reads. The clipboard route still waits for `connection` on its own, because a
+ * composition without a web client must keep the sidebar.
+ */
+export const inject = ['tools', 'sessionController', 'workspaceRegistry'];
 
 /** Authenticated route the client half posts a file path to. */
 const COPY_FILE_PATH = '/api/recent-sessions.copy-file';
@@ -175,18 +183,15 @@ async function copyFileToClipboard(request) {
  * Register the two optional Session tools this plugin can contribute.
  *
  * Both are gated through the `when` activation condition rather than being
- * Both reach the model through a small included registry rather than a plain
- * `register()` call: DSH 0.3 removed the step-time `{ when }` condition, so the
- * gate lives in the registry's `get`/`getAll` answers instead. Those are read
- * whenever a model step captures its tools, which is what makes a switch flip
- * take effect on the next step with no reload. The Config fields are
- * `.volatile()`, which Cordis updates in place, so the object read here carries
- * the current values.
- * @param {object} ctx - the plugin fiber context, used to read the live config.
- * @param {object} scope - Cordis scope carrying `tools`, `sessionController`, and `workspaceRegistry`.
+ * Both are registered from the plugin's own context and kept in line with the
+ * config by a listener: DSH 0.3 removed the step-time `{ when }` condition, so
+ * a switch now disposes the registration instead of merely hiding it. The
+ * Config fields are `.volatile()`, which Cordis updates in place, so the object
+ * read here carries the current values.
+ * @param {object} ctx - the plugin context (carries `tools`, `sessionController`, `workspaceRegistry`).
  * @param {object} config - the config this activation received.
  */
-function registerTools(ctx, scope, config) {
+function registerTools(ctx, config) {
   /**
    * The current config, preferring the fiber's effective value over the object
    * this activation was handed, so a volatile write made after activation is
@@ -194,10 +199,9 @@ function registerTools(ctx, scope, config) {
    * @returns {object} live plugin config.
    */
   const live = () => ctx.fiber?.effectiveConfig ?? config ?? {};
-  /** @type {object} */
-  const tools = scope.tools;
-  const controller = scope.sessionController;
-  const registry = scope.workspaceRegistry;
+  const tools = ctx.tools;
+  const controller = ctx.sessionController;
+  const registry = ctx.workspaceRegistry;
 
   /**
    * Deliver one steering message to another Session's inbox.
@@ -426,9 +430,7 @@ function registerTools(ctx, scope, config) {
  * @param {object} config - the resolved plugin config.
  */
 export function apply(ctx, config) {
-  ctx.inject(['tools', 'sessionController', 'workspaceRegistry'], (scope) => {
-    registerTools(ctx, scope, config);
-  });
+  registerTools(ctx, config);
 
   ctx.inject(['connection'], (scope) => {
     try {
