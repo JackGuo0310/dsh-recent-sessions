@@ -64,8 +64,8 @@ window.__ModuleLoader__.load({
 const VERSION_META = Object.freeze(
   {
     "repoName": "@jackguo0310/dsh-recent-sessions",
-    "tag": "v0.8.2",
-    "describe": "v0.8.2",
+    "tag": "v0.8.3",
+    "describe": "v0.8.3",
     "commit": null
   }
 );
@@ -1182,12 +1182,16 @@ const VERSION_META = Object.freeze(
        * row rather than a plugin field keeps this switch honest — it reports
        * what the runtime actually did, including a change made elsewhere.
        */
+      const bridge = useSyncExternalStore(
+        (listener) => pluginManagerBridge.subscribe(listener),
+        () => pluginManagerBridge.get(),
+      );
       const [sendRow, setSendRow] = useState({ status: 'loading', enabled: false });
       useEffect(() => {
         let live = true;
-        const manager = readService('remote')?.pluginManager;
-        if (manager === undefined || typeof manager.listPlugins !== 'function') {
-          setSendRow({ status: 'unavailable', enabled: false });
+        const manager = bridge.manager;
+        if (bridge.status !== 'ready' || manager === undefined || typeof manager.listPlugins !== 'function') {
+          setSendRow({ status: bridge.status === 'ready' ? 'unavailable' : 'pending', enabled: false });
           return () => { live = false; };
         }
         manager.listPlugins()
@@ -1206,7 +1210,7 @@ const VERSION_META = Object.freeze(
             if (live === true) setSendRow({ status: 'unavailable', enabled: false });
           });
         return () => { live = false; };
-      }, []);
+      }, [bridge]);
 
       /**
        * Flip the shipped `session_send_message` row.
@@ -1221,7 +1225,7 @@ const VERSION_META = Object.freeze(
         setNoticeBusy(true);
         let ok = false;
         try {
-          const result = await readService('remote').pluginManager.setPluginEnabled(SEND_TOOL_ROW, next);
+          const result = await pluginManagerBridge.get().manager.setPluginEnabled(SEND_TOOL_ROW, next);
           ok = result?.ok === true;
         } catch {
           ok = false;
@@ -1386,9 +1390,13 @@ const VERSION_META = Object.freeze(
               jsx('div', {
                 key: 'description',
                 className: 'dshRecentPage_description',
-                children: sendRow.status === 'ready'
-                  ? t('settings.toolSendDescription')
-                  : t(sendRow.status === 'missing' ? 'settings.toolSendMissing' : 'settings.toolSendUnavailable'),
+                // `pending` keeps the normal copy: the row simply waits for the
+                // plugin manager, and only a real absence earns a warning.
+                children: sendRow.status === 'missing'
+                  ? t('settings.toolSendMissing')
+                  : sendRow.status === 'unavailable'
+                    ? t('settings.toolSendUnavailable')
+                    : t('settings.toolSendDescription'),
               }),
             ] }),
             jsx('button', {
@@ -2704,29 +2712,29 @@ const VERSION_META = Object.freeze(
     const translate = { current: (key) => key };
 
     /**
-     * Read one Client service without making it a plugin dependency.
+     * The plugin manager, handed over by a lazy `inject` rather than looked up.
      *
-     * Module-level on purpose: both the settings page and the file menu reach
-     * optional services, and a per-factory copy left the settings page calling
-     * an identifier its own scope never declared — which blanked the whole page.
-     * @param {string} name - exact Client service name.
-     * @returns {any} the service, or undefined.
+     * `ctx.get('remote')` succeeds without declaring the dependency, but reading
+     * `.pluginManager` off that service throws ("cannot get property … without
+     * inject"), and a throw inside this section's render crashes the whole page.
+     * Waiting for the dependency keeps the page alive in a composition that has
+     * no plugin manager, and reports that state honestly.
      */
-    function readService(name) {
-      try {
-        return clientCtx?.get(name);
-      } catch {
-        return undefined;
-      }
-    }
-
-    /**
-     * The mounted Client context, set by `apply`.
-     *
-     * `readService` runs during render, so it cannot take the context as an
-     * argument the way an injected action can.
-     */
-    let clientCtx;
+    const pluginManagerBridge = {
+      state: { status: 'loading', manager: undefined },
+      listeners: new Set(),
+      get() {
+        return this.state;
+      },
+      set(next) {
+        this.state = next;
+        for (const listener of this.listeners) listener();
+      },
+      subscribe(listener) {
+        this.listeners.add(listener);
+        return () => { this.listeners.delete(listener); };
+      },
+    };
 
     // ------------------------------------------------------------------ body
 
@@ -2738,7 +2746,19 @@ const VERSION_META = Object.freeze(
      * @param {object} ctx - Client Cordis context.
      */
     function apply(ctx) {
-      clientCtx = ctx;
+      // Lazy, so a composition without the plugin manager still mounts every
+      // other surface here; only the shipped-tool switch reports it missing.
+      try {
+        ctx.inject(['remote.pluginManager'], (scope) => {
+          try {
+            pluginManagerBridge.set({ status: 'ready', manager: scope.remote.pluginManager });
+          } catch {
+            pluginManagerBridge.set({ status: 'unavailable', manager: undefined });
+          }
+        });
+      } catch {
+        pluginManagerBridge.set({ status: 'unavailable', manager: undefined });
+      }
       ctx.effect(() => {
         ensureStyles();
         return ctx.locale.register(NS, { zh, en });
