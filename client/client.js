@@ -64,8 +64,8 @@ window.__ModuleLoader__.load({
 const VERSION_META = Object.freeze(
   {
     "repoName": "@jackguo0310/dsh-recent-sessions",
-    "tag": "v0.8.0",
-    "describe": "v0.8.0",
+    "tag": "v0.8.1",
+    "describe": "v0.8.1",
     "commit": null
   }
 );
@@ -1180,7 +1180,7 @@ const VERSION_META = Object.freeze(
       const [sendRow, setSendRow] = useState({ status: 'loading', enabled: false });
       useEffect(() => {
         let live = true;
-        const manager = service('remote')?.pluginManager;
+        const manager = readService('remote')?.pluginManager;
         if (manager === undefined || typeof manager.listPlugins !== 'function') {
           setSendRow({ status: 'unavailable', enabled: false });
           return () => { live = false; };
@@ -1216,7 +1216,7 @@ const VERSION_META = Object.freeze(
         setNoticeBusy(true);
         let ok = false;
         try {
-          const result = await service('remote').pluginManager.setPluginEnabled(SEND_TOOL_ROW, next);
+          const result = await readService('remote').pluginManager.setPluginEnabled(SEND_TOOL_ROW, next);
           ok = result?.ok === true;
         } catch {
           ok = false;
@@ -2696,6 +2696,31 @@ const VERSION_META = Object.freeze(
     /** Translator resolved once and re-read through `current` on every locale change. */
     const translate = { current: (key) => key };
 
+    /**
+     * Read one Client service without making it a plugin dependency.
+     *
+     * Module-level on purpose: both the settings page and the file menu reach
+     * optional services, and a per-factory copy left the settings page calling
+     * an identifier its own scope never declared — which blanked the whole page.
+     * @param {string} name - exact Client service name.
+     * @returns {any} the service, or undefined.
+     */
+    function readService(name) {
+      try {
+        return clientCtx?.get(name);
+      } catch {
+        return undefined;
+      }
+    }
+
+    /**
+     * The mounted Client context, set by `apply`.
+     *
+     * `readService` runs during render, so it cannot take the context as an
+     * argument the way an injected action can.
+     */
+    let clientCtx;
+
     // ------------------------------------------------------------------ body
 
     /** Services used by the browser half. */
@@ -2706,6 +2731,7 @@ const VERSION_META = Object.freeze(
      * @param {object} ctx - Client Cordis context.
      */
     function apply(ctx) {
+      clientCtx = ctx;
       ctx.effect(() => {
         ensureStyles();
         return ctx.locale.register(NS, { zh, en });
