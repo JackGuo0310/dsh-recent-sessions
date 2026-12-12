@@ -180,9 +180,25 @@ async function copyFileToClipboard(request) {
 }
 
 /**
+ * Read one config field, unwrapping a volatile reference.
+ *
+ * A `.volatile()` field does not hold its value directly: the loader hands it
+ * over as a frozen reference whose `get()` returns the live value, and comparing
+ * that reference to `true` is always false. Every read of a switch goes through
+ * here for that reason.
+ * @param {object} source - a config object.
+ * @param {string} key - field name.
+ * @returns {*} the field's current value.
+ */
+function fieldOf(source, key) {
+  const raw = source?.[key];
+  if (raw !== null && typeof raw === 'object' && typeof raw.get === 'function') return raw.get();
+  return raw;
+}
+
+/**
  * Register the two optional Session tools this plugin can contribute.
  *
- * Both are gated through the `when` activation condition rather than being
  * Both are registered from the plugin's own context and kept in line with the
  * config by a listener: DSH 0.3 removed the step-time `{ when }` condition, so
  * a switch now disposes the registration instead of merely hiding it. The
@@ -196,6 +212,11 @@ function registerTools(ctx, config) {
    * The current config, preferring the fiber's effective value over the object
    * this activation was handed, so a volatile write made after activation is
    * visible to a later model step.
+   *
+   * A `.volatile()` field does not hold its value directly: the loader hands it
+   * over as a frozen reference whose `get()` returns the live value. Comparing
+   * the reference to `true` is therefore always false, which is why every switch
+   * must be read through this unwrapping.
    * @returns {object} live plugin config.
    */
   const live = () => ctx.fiber?.effectiveConfig ?? config ?? {};
@@ -370,7 +391,7 @@ function registerTools(ctx, config) {
   const sync = () => {
     const config_ = live();
     for (const [name, definition] of definitions) {
-      const wanted = config_[flagFor.get(name)] === true;
+      const wanted = fieldOf(config_, flagFor.get(name)) === true;
       const live_ = registered.get(name);
       if (wanted === (live_ !== undefined)) continue;
       if (wanted) {
@@ -439,8 +460,9 @@ export function apply(ctx, config) {
     tools: typeof ctx.tools,
     sessionController: typeof ctx.sessionController,
     workspaceRegistry: typeof ctx.workspaceRegistry,
-    toolsSessionMessage: config?.toolsSessionMessage,
-    toolsCreateSession: config?.toolsCreateSession,
+    toolsSessionMessage: fieldOf(config, 'toolsSessionMessage'),
+    toolsCreateSession: fieldOf(config, 'toolsCreateSession'),
+    rawType: typeof config?.toolsSessionMessage,
   }));
   try {
     registerTools(ctx, config);
