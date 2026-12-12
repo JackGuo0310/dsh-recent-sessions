@@ -376,12 +376,14 @@ function registerTools(ctx, config) {
       if (wanted) {
         try {
           registered.set(name, tools.register(definition));
+          console.log(`[recent-sessions] registered ${name}`);
         } catch (error) {
           console.warn(`dsh-recent-sessions: tool "${name}" not registered:`, error);
         }
       } else {
         live_();
         registered.delete(name);
+        console.log(`[recent-sessions] unregistered ${name}`);
       }
     }
   };
@@ -430,7 +432,21 @@ function registerTools(ctx, config) {
  * @param {object} config - the resolved plugin config.
  */
 export function apply(ctx, config) {
-  registerTools(ctx, config);
+  // TEMPORARY DIAGNOSTIC: proves whether `apply` runs and what the toggle
+  // values look like at activation. Removed once the registration path is
+  // confirmed against a real start.
+  console.log('[recent-sessions] apply', JSON.stringify({
+    tools: typeof ctx.tools,
+    sessionController: typeof ctx.sessionController,
+    workspaceRegistry: typeof ctx.workspaceRegistry,
+    toolsSessionMessage: config?.toolsSessionMessage,
+    toolsCreateSession: config?.toolsCreateSession,
+  }));
+  try {
+    registerTools(ctx, config);
+  } catch (error) {
+    console.error('[recent-sessions] registerTools threw:', error);
+  }
 
   ctx.inject(['connection'], (scope) => {
     try {
