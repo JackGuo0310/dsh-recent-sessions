@@ -64,8 +64,8 @@ window.__ModuleLoader__.load({
 const VERSION_META = Object.freeze(
   {
     "repoName": "@jackguo0310/dsh-recent-sessions",
-    "tag": "v0.9.0",
-    "describe": "v0.9.0",
+    "tag": "v0.10.0",
+    "describe": "v0.10.0",
     "commit": null
   }
 );
@@ -2533,7 +2533,7 @@ const VERSION_META = Object.freeze(
       'feature.files': '文件右键菜单',
       'feature.files.text': '回复里的文件引用可打开、定位、在右侧栏预览、用指定应用打开、另存为、复制路径或内容。',
       'feature.tools': '智能体工具',
-      'feature.tools.text': '可选开启：在指定工作区新建会话（可指定模型）、切换已有会话的模型。默认关闭，见下方开关。向其他会话发消息由 DSH 官方 session_send_message 提供。',
+      'feature.tools.text': '可选开启：在指定工作区新建会话（可指定模型）、切换已有会话的模型、查可用模型清单。默认关闭，见下方开关。向其他会话发消息由 DSH 官方 session_send_message 提供。',
       'settings.sectionTitle': '显示「最近」分组',
       'settings.sectionDescription': '关闭后侧边栏底部不再出现「最近」；其余设置保留，随时可以打开。改动立即生效。',
       'settings.sectionOn': '已显示「最近」分组',
@@ -2558,7 +2558,7 @@ const VERSION_META = Object.freeze(
       'settings.toolCreateTitle': 'workspace_create_session',
       'settings.toolCreateDescription': '让智能体在指定工作区新建会话，可选指定模型（provider/model），并可附带第一条消息让它立即开工。工作区可按 id、名称或目录路径指定。',
       'settings.toolSelectTitle': 'session_select_model',
-      'settings.toolSelectDescription': '让智能体把某个已有会话切换到指定模型（provider/model），常与 session_send_message 配合：先换模型，再发消息。只改那一个会话，不影响新建会话的默认模型。',
+      'settings.toolSelectDescription': '让智能体把某个已有会话切换到指定模型（provider/model），常与 session_send_message 配合：先换模型，再发消息。只改那一个会话，不影响新建会话的默认模型。同一开关还启用 session_list_models，供智能体列出可用 provider、模型和推理强度。',
       'settings.toolOn': '已开启该工具',
       'settings.toolOff': '已关闭该工具',
       'notify.done': '会话已完成',
@@ -2653,7 +2653,7 @@ const VERSION_META = Object.freeze(
       'feature.files': 'File context menu',
       'feature.files.text': 'File references in replies open, reveal, preview in the right sidebar, open with a chosen app, save as, or copy the path or contents.',
       'feature.tools': 'Agent tools',
-      'feature.tools.text': 'Opt-in: open a new session in a named workspace (optionally on a chosen model), or switch an existing session\'s model. Off by default; see the switches below. Messaging another session comes from the shipped session_send_message tool.',
+      'feature.tools.text': 'Opt-in: open a new session in a named workspace (optionally on a chosen model), switch an existing session\'s model, or list available models. Off by default; see the switches below. Messaging another session comes from the shipped session_send_message tool.',
       'settings.sectionTitle': 'Show the Recent group',
       'settings.sectionDescription': 'Turned off, the Recent group disappears from the sidebar foot. Every other setting is kept, so it can be switched back on at any time. The change applies immediately.',
       'settings.sectionOn': 'Recent group shown',
@@ -2674,7 +2674,7 @@ const VERSION_META = Object.freeze(
       'settings.toolCreateTitle': 'workspace_create_session',
       'settings.toolCreateDescription': 'Let the agent open a new session in a named workspace, optionally on a chosen model (provider/model) and with a first message so it starts working immediately. The workspace may be given by id, title, or directory path.',
       'settings.toolSelectTitle': 'session_select_model',
-      'settings.toolSelectDescription': 'Let the agent switch one existing session to another model (provider/model), typically right before session_send_message. Only that session changes; the saved default model for new sessions is untouched.',
+      'settings.toolSelectDescription': 'Let the agent switch one existing session to another model (provider/model), typically right before session_send_message. Only that session changes; the saved default model for new sessions is untouched. The same switch also enables session_list_models, which lists providers, models, and reasoning efforts.',
       'settings.toolSendTitle': 'session_send_message',
       'settings.toolSendDescription': 'Let the agent message another session, including one in a different workspace. A running recipient reads it at its next input boundary; an idle one starts a turn. Provided by the shipped tool — this switch enables its Loader row, and the change applies immediately.',
       'settings.toolSendMissing': 'This DSH has no session_send_message row, so it cannot be switched from here.',

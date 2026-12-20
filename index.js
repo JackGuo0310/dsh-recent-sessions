@@ -74,8 +74,9 @@ export const Config = z.object({
    */
   toolsCreateSession: z.boolean().default(false).volatile(),
   /**
-   * Expose `session_select_model` so an agent can switch one Session's model
-   * before messaging it. Off by default for the same reason.
+   * Expose `session_select_model` and its read-only companion
+   * `session_list_models` so an agent can pick a model and switch one Session
+   * to it before messaging. Off by default for the same reason.
    */
   toolsSelectModel: z.boolean().default(false).volatile(),
 });
@@ -182,7 +183,20 @@ async function resolveModelSelection(ctx, model, effort, signal) {
     throw new Error(`model "${raw}" cannot be checked right now: ${messageOf(error)}`);
   }
   if (listed !== true) {
-    throw new Error(`model "${raw}" is not offered by provider "${selected.provider}".`);
+    let hint = '';
+    try {
+      const known = typeof llm.listProviders === 'function' ? llm.listProviders() : [];
+      if (known.some((provider) => provider.id === selected.provider)) {
+        const models = typeof llm.listModels === 'function' ? await llm.listModels(selected.provider) : [];
+        if (models.length > 0) hint = `. Models offered by "${selected.provider}": ${models.map((item) => item.id).join(', ')}`;
+      } else {
+        const ids = known.map((provider) => provider.id).join(', ');
+        hint = `. Registered providers: ${ids === '' ? '(none)' : ids}`;
+      }
+    } catch {
+      // A catalog listing is only a hint for the retry; keep the core refusal.
+    }
+    throw new Error(`model "${raw}" is not offered by provider "${selected.provider}"${hint}.`);
   }
   try {
     await llm.resolveCallConfig(selected, signal);
@@ -479,9 +493,75 @@ function registerTools(ctx, config) {
   };
 
   /**
-   * Each switch owns exactly one tool.
+   * List the models an agent can pass to `session_select_model` or
+   * `workspace_create_session`.
    *
-   * `session_send_message` is deliberately absent: the shipped
+   * Without it the calling model has no catalog to choose from and can only
+   * reuse its own route or repeat a name someone told it. The shape follows the
+   * shipped `list_subagent_models`: no arguments lists registered providers, a
+   * provider lists its models, and a provider plus model reports the reasoning
+   * effort ids accepted for `reasoning_effort`.
+   */
+  const listTool = {
+    name: 'session_list_models',
+    description: 'List the models available to session_select_model and workspace_create_session. No arguments: registered providers. `provider`: that provider\'s models as "provider/model". `provider` and `model`: that model\'s reasoning efforts (ids accepted by reasoning_effort).',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        provider: {
+          type: 'string',
+          description: 'Provider id from the no-argument listing.',
+        },
+        model: {
+          type: 'string',
+          description: 'Exact model id; requires provider.',
+        },
+      },
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    async execute(args, exec) {
+      const llm = typeof ctx.get === 'function' ? ctx.get('llm') : undefined;
+      if (llm === undefined) throw new Error('This Host serves no llm service, so models cannot be listed.');
+      const providerWanted = typeof args.provider === 'string' ? args.provider.trim() : '';
+      const modelWanted = typeof args.model === 'string' ? args.model.trim() : '';
+      if (modelWanted !== '' && providerWanted === '') throw new Error('model requires provider.');
+      const providers = typeof llm.listProviders === 'function' ? llm.listProviders() : [];
+      if (providerWanted === '') {
+        return providers.length === 0
+          ? '(no LLM providers)'
+          : providers.map((provider) => `${provider.id} — ${provider.name}`).join('\n');
+      }
+      const provider = providers.find((item) => item.id === providerWanted);
+      if (provider === undefined) {
+        const ids = providers.map((item) => item.id).join(', ');
+        throw new Error(`provider "${providerWanted}" is not registered. Registered providers: ${ids === '' ? '(none)' : ids}.`);
+      }
+      exec.signal?.throwIfAborted();
+      if (modelWanted === '') {
+        const models = await llm.listModels(provider.id);
+        return models.length === 0
+          ? `(no advertised models for ${provider.id})`
+          : models.map((model) => `${provider.id}/${model.id} — ${model.name}${model.description === undefined ? '' : `: ${model.description}`}`).join('\n');
+      }
+      const info = await llm.resolveModelInfo(provider.id, modelWanted, exec.signal);
+      const efforts = info.reasoning?.efforts ?? [];
+      const lines = [`${provider.id}/${info.id} — ${info.name}`];
+      if (info.description !== undefined) lines.push(info.description);
+      lines.push(efforts.length === 0
+        ? '(no advertised reasoning efforts)'
+        : `Reasoning efforts:\n${efforts.map((effort) => `${effort.id}${info.reasoning?.defaultEffort === effort.id ? ' (default)' : ''} — ${effort.name}${effort.description === undefined ? '' : `: ${effort.description}`}`).join('\n')}`);
+      return lines.join('\n');
+    },
+  };
+
+  /**
+   * Each tool belongs to one switch; `toolsSelectModel` turns on both the
+   * switching tool and the read-only catalog listing that makes a choice
+   * possible. `session_send_message` is deliberately absent: the shipped
    * `@deepseek-ai/dsh-tool-session-control` row already provides it, with
    * sender attribution this path cannot reproduce, so the profile enables that
    * row instead of carrying a second copy here.
@@ -489,12 +569,14 @@ function registerTools(ctx, config) {
   const flagFor = new Map([
     [createTool.name, 'toolsCreateSession'],
     [selectTool.name, 'toolsSelectModel'],
+    [listTool.name, 'toolsSelectModel'],
   ]);
 
   /** The definitions by name. */
   const definitions = new Map([
     [createTool.name, createTool],
     [selectTool.name, selectTool],
+    [listTool.name, listTool],
   ]);
 
   /** Live registrations, so a switch can dispose exactly what it started. */
