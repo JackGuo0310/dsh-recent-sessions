@@ -73,6 +73,11 @@ export const Config = z.object({
    * named Workspace. Off by default for the same reason.
    */
   toolsCreateSession: z.boolean().default(false).volatile(),
+  /**
+   * Expose `session_select_model` so an agent can switch one Session's model
+   * before messaging it. Off by default for the same reason.
+   */
+  toolsSelectModel: z.boolean().default(false).volatile(),
 });
 
 /**
@@ -118,6 +123,74 @@ function resolveWorkspace(registry, wanted) {
 
   const known = workspaces.map((workspace) => `"${workspace.title}"`).join(', ');
   throw new Error(`No Workspace matches "${value}". Registered Workspaces: ${known}.`);
+}
+
+/**
+ * Parse one `provider/model` route.
+ *
+ * A provider id never contains `/`, while a model id may (an aggregator route
+ * such as `openrouter/anthropic/…`), so only the first slash separates them.
+ * @param {string} raw - caller-supplied route text.
+ * @returns {{provider: string, model: string}|undefined} parsed route, or undefined when malformed.
+ */
+function parseModelRoute(raw) {
+  const value = raw.trim();
+  const slash = value.indexOf('/');
+  if (slash <= 0 || slash === value.length - 1) return undefined;
+  const provider = value.slice(0, slash);
+  const model = value.slice(slash + 1);
+  if (provider.trim() === '' || model.trim() === '') return undefined;
+  return { provider, model };
+}
+
+/** Text of an unknown thrown value. */
+function messageOf(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Validate one requested model route without persisting a default.
+ *
+ * Mirrors what `sessionController.selectModel` verifies before recording a
+ * selection — catalog membership plus exact capability resolution — but stops
+ * short of calling it, because that method also calls
+ * `agentDefaultModel.saveSelection()` in the background and thereby changes the
+ * model every future Session starts on. The selection produced here is written
+ * to one Session only, through that Agent's own `model.select()`.
+ * @param {object} ctx - Host plugin context (reads the optional `llm` service).
+ * @param {string} model - `provider/model` route.
+ * @param {string|undefined} effort - optional reasoning effort id.
+ * @param {AbortSignal|undefined} signal - cancellation.
+ * @returns {Promise<{provider: string, model: string, reasoningEffort?: string}>} normalized selection.
+ */
+async function resolveModelSelection(ctx, model, effort, signal) {
+  const raw = typeof model === 'string' ? model.trim() : '';
+  if (raw === '') throw new Error('model must be supplied as "provider/model".');
+  const route = parseModelRoute(raw);
+  if (route === undefined) throw new Error(`model "${raw}" must be given as "provider/model".`);
+  const llm = typeof ctx.get === 'function' ? ctx.get('llm') : undefined;
+  if (llm === undefined) throw new Error('This Host serves no llm service, so the model cannot be validated.');
+  const selected = {
+    provider: route.provider,
+    model: route.model,
+    ...typeof effort === 'string' && effort.trim() !== '' ? { reasoningEffort: effort.trim() } : {},
+  };
+  let listed = false;
+  try {
+    listed = await llm.isModelInCatalog(selected.provider, selected.model);
+  } catch (error) {
+    throw new Error(`model "${raw}" cannot be checked right now: ${messageOf(error)}`);
+  }
+  if (listed !== true) {
+    throw new Error(`model "${raw}" is not offered by provider "${selected.provider}".`);
+  }
+  try {
+    await llm.resolveCallConfig(selected, signal);
+  } catch (error) {
+    const suffix = selected.reasoningEffort === undefined ? '' : ` with reasoning effort "${selected.reasoningEffort}"`;
+    throw new Error(`model "${raw}" cannot be used${suffix}: ${messageOf(error)}`);
+  }
+  return selected;
 }
 
 /**
@@ -223,11 +296,12 @@ function registerTools(ctx, config) {
 
   /**
    * Open a new Session in a named Workspace, optionally delivering its first
-   * message so the work starts without a second tool call.
+   * message so the work starts without a second tool call, and optionally on a
+   * model the caller names instead of the deployment default.
    */
   const createTool = {
     name: 'workspace_create_session',
-    description: 'Create a new session in a Workspace. Pass the workspace id, its title, or its directory path. Optionally deliver the first message so the new session starts working immediately.',
+    description: 'Create a new session in a Workspace. Pass the workspace id, its title, or its directory path. Optionally choose its model as "provider/model", and optionally deliver the first message so the new session starts working immediately.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -244,6 +318,14 @@ function registerTools(ctx, config) {
           type: 'string',
           description: 'Optional agent preset id for the new session; the configured default when omitted.',
         },
+        model: {
+          type: 'string',
+          description: 'Optional model for the new session as "provider/model" (for example "opencode-go/deepseek-v4.1-flash"). Omit to use the deployment default.',
+        },
+        reasoning_effort: {
+          type: 'string',
+          description: 'Optional reasoning effort id for the chosen model; omit to use the adapter default. Requires model.',
+        },
       },
       required: ['workspace'],
     },
@@ -257,6 +339,8 @@ function registerTools(ctx, config) {
           workspace_title: { type: 'string' },
           cwd: { type: 'string' },
           delivered: { type: 'boolean' },
+          model: { type: 'string' },
+          reasoning_effort: { type: 'string' },
         },
         required: ['session_id', 'workspace_id', 'workspace_title'],
       },
@@ -265,13 +349,30 @@ function registerTools(ctx, config) {
     async execute(args, exec) {
       const wanted = typeof args.workspace === 'string' ? args.workspace : '';
       if (wanted.trim() === '') throw new Error('workspace must name a Workspace id, title, or path.');
+      const wantsModel = typeof args.model === 'string' && args.model.trim() !== '';
+      const hasEffort = typeof args.reasoning_effort === 'string' && args.reasoning_effort.trim() !== '';
+      if (!wantsModel && hasEffort) throw new Error('reasoning_effort requires model.');
       const workspace = resolveWorkspace(registry, wanted);
+      // Validate before creating anything: a bad route must leave no empty
+      // Session behind, so the model is checked while the request still has no
+      // side effects.
+      const selection = wantsModel
+        ? await resolveModelSelection(ctx, args.model, args.reasoning_effort, exec.signal)
+        : undefined;
       const created = await controller.create({
         workspaceId: workspace.id,
         ...typeof args.agent_preset === 'string' && args.agent_preset.trim() !== ''
           ? { agentPreset: args.agent_preset.trim() }
           : {},
       });
+      if (selection !== undefined) {
+        exec.signal?.throwIfAborted();
+        const found = await controller.resolveAgent(created.sessionId);
+        if ('error' in found) {
+          throw new Error(`session "${String(created.sessionId)}" was created but its model could not be set: ${String(found.error?.code ?? found.error)}`);
+        }
+        found.agent.model.select(selection);
+      }
       const text = typeof args.message === 'string' ? args.message : '';
       let delivered = false;
       if (text.trim() !== '') {
@@ -290,6 +391,89 @@ function registerTools(ctx, config) {
         workspace_title: workspace.title,
         cwd: workspace.path,
         delivered,
+        ...selection === undefined
+          ? {}
+          : {
+            model: `${selection.provider}/${selection.model}`,
+            ...selection.reasoningEffort === undefined ? {} : { reasoning_effort: String(selection.reasoningEffort) },
+          },
+      };
+    },
+  };
+
+  /**
+   * Switch one existing ordinary Session to another model.
+   *
+   * The write goes through the Agent's own `model.select()`, never through
+   * `sessionController.selectModel()`: that entry point also calls
+   * `agentDefaultModel.saveSelection()` in the background, which would change
+   * the shared default every later new Session starts from. The choice recorded
+   * here belongs to this Session's own log and nothing else.
+   */
+  const selectTool = {
+    name: 'session_select_model',
+    description: 'Switch one existing session to another model before sending it work (for example right before session_send_message). Give the model as "provider/model". Only that session changes; the saved default model for new sessions is not touched. Optionally set a reasoning effort.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        session_id: {
+          type: 'string',
+          description: 'The target session ID.',
+        },
+        model: {
+          type: 'string',
+          description: 'Model to use as "provider/model" (for example "opencode-go/deepseek-v4.1-flash").',
+        },
+        reasoning_effort: {
+          type: 'string',
+          description: 'Optional reasoning effort id for this model; omit to use the adapter default.',
+        },
+      },
+      required: ['session_id', 'model'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          session_id: { type: 'string' },
+          model: { type: 'string' },
+          reasoning_effort: { type: 'string' },
+          previous_model: { type: 'string' },
+        },
+        required: ['session_id', 'model'],
+      },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+    },
+    async execute(args, exec) {
+      const sessionId = typeof args.session_id === 'string' ? args.session_id.trim() : '';
+      if (sessionId === '') throw new Error('session_id must be a session identity.');
+      if (registry.archivedSessionIds.includes(sessionId)) {
+        throw new Error(`session "${sessionId}" is archived; unarchive it before selecting a model.`);
+      }
+      const selection = await resolveModelSelection(ctx, args.model, args.reasoning_effort, exec.signal);
+      const found = await controller.resolveAgent(sessionId);
+      if ('error' in found) {
+        const code = found.error?.code;
+        if (code === 'session/agent-busy') {
+          throw new Error(`session "${sessionId}" belongs to subagent routing and is not selectable.`);
+        }
+        throw new Error(`session "${sessionId}" is not available: ${String(code ?? found.error)}`);
+      }
+      exec.signal?.throwIfAborted();
+      // Re-check: the target can be archived while the cold restore runs.
+      if (registry.archivedSessionIds.includes(sessionId)) {
+        throw new Error(`session "${sessionId}" is archived; unarchive it before selecting a model.`);
+      }
+      const agent = found.agent;
+      const previous = agent.model.current();
+      agent.model.select(selection);
+      return {
+        session_id: sessionId,
+        model: `${selection.provider}/${selection.model}`,
+        ...selection.reasoningEffort === undefined ? {} : { reasoning_effort: String(selection.reasoningEffort) },
+        ...previous === undefined ? {} : { previous_model: `${previous.provider}/${previous.model}` },
       };
     },
   };
@@ -304,11 +488,13 @@ function registerTools(ctx, config) {
    */
   const flagFor = new Map([
     [createTool.name, 'toolsCreateSession'],
+    [selectTool.name, 'toolsSelectModel'],
   ]);
 
   /** The definitions by name. */
   const definitions = new Map([
     [createTool.name, createTool],
+    [selectTool.name, selectTool],
   ]);
 
   /** Live registrations, so a switch can dispose exactly what it started. */
@@ -379,9 +565,10 @@ function registerTools(ctx, config) {
  *
  * The sidebar, settings page and file menu all live in the Client half. This
  * half contributes the authenticated clipboard route used by the file menu's
- * 「复制文件」 entry, plus the optional `workspace_create_session` tool the
- * settings page can switch on. Every surface waits for the services it needs, so a composition
- * without them mounts this plugin without that surface.
+ * 「复制文件」 entry, plus the optional Session tools the settings page can
+ * switch on (`workspace_create_session`, `session_select_model`). Every surface
+ * waits for the services it needs, so a composition without them mounts this
+ * plugin without that surface.
  * @param {object} ctx - Cordis host context.
  * @param {object} config - the resolved plugin config.
  */
@@ -416,4 +603,5 @@ export const DEFAULT_CONFIG = Object.freeze({
   maxRows: 30,
   desktopNotify: false,
   toolsCreateSession: false,
+  toolsSelectModel: false,
 });

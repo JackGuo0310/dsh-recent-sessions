@@ -16,7 +16,7 @@
 - **会话操作**：鼠标移到任意行，右端依次出现「⋯」「归档」「置顶」三个按钮，与工作区会话行完全一致；「⋯」里是置顶 / 重命名 / 分叉会话 / 归档会话。
 - **行右键菜单**：任意「最近」行上右键（或聚焦后按菜单键 / `Shift+F10`），在指针处弹出与行尾「⋯」**同一个菜单**——同一份置顶、重命名、分叉、归档、复制 Session ID。见下节。
 - **文件右键菜单**：助手回复里被渲染成文件卡或文件链接的路径（行内 `@path` 引用、Markdown 文件链接、交付文件卡片、改动文件卡片的行），右键弹出 DSH 原生样式的文件菜单：打开文件、在资源管理器中打开、在右侧栏打开、打开方式、另存为…、复制路径、复制文件内容。左键行为不变。见下节。
-- **智能体工具（可选）**：设置页两个开关 —— `session_send_message`（向其他会话发消息，开关的是官方那一行）与 `workspace_create_session`（在指定工作区新建会话，本插件实现）。默认关闭，改完立即生效。见下节。
+- **智能体工具（可选）**：设置页三个开关 —— `session_send_message`（向其他会话发消息，开关的是官方那一行）、`workspace_create_session`（在指定工作区新建会话，可选指定模型，本插件实现）与 `session_select_model`（把已有会话切到指定模型，不影响新建会话的默认模型，本插件实现）。默认关闭，改完立即生效。见下节。
 
 ## 会话操作
 
@@ -91,8 +91,9 @@
 5. **显示高度（会话条数）**：整数，范围 1–30，把该区域的高度限制为若干条会话。
 6. **完成提醒（Windows 桌面通知）**：开关，默认关闭，见上节。
 7. **workspace_create_session**：开关，默认关闭，见下节。
+8. **session_select_model**：开关，默认关闭，见下节。
 
-偏好存在本插件 Loader 行的 `config` 里（`recentEnabled`、`defaultCount` / `expandStep` / `visibleRows`，上限 `maxCount` / `maxRows`，以及 `desktopNotify` / `toolsCreateSession` 两个开关），由 Host 的 `Config` schema 声明，所以用户覆盖能在插件升级后保留。Host 尚未加载某个字段时（例如改完 Host 半还没重启），该字段标为不可用，而不是让整次保存失败。
+偏好存在本插件 Loader 行的 `config` 里（`recentEnabled`、`defaultCount` / `expandStep` / `visibleRows`，上限 `maxCount` / `maxRows`，以及 `desktopNotify` / `toolsCreateSession` / `toolsSelectModel` 三个开关），由 Host 的 `Config` schema 声明，所以用户覆盖能在插件升级后保留。Host 尚未加载某个字段时（例如改完 Host 半还没重启），该字段标为不可用，而不是让整次保存失败。
 
 ## 智能体工具（可选）
 
@@ -106,22 +107,35 @@
 
 ### workspace_create_session
 
-在指定工作区新建一个会话，可选带上第一条消息让它立即开工。
+在指定工作区新建一个会话，可选指定模型，并带上第一条消息让它立即开工。
 
 - `workspace` 支持 **工作区 id、名称、目录路径** 三种写法；名称支持唯一前缀匹配，匹配到多个会报错并列出候选，绝不猜。
 - `message` 可选；不填就只建一个空会话。
 - `agent_preset` 可选，不填走部署默认。
+- `model` 可选，写法 `provider/model`（如 `opencode-go/deepseek-v4.1-flash`）；不填走部署默认模型。模型会在创建会话**之前**校验（目录成员资格 + 精确能力解析），校验不过不会留下空会话。
+- `reasoning_effort` 可选，需配合 `model`；不填走适配器默认。
+
+### session_select_model
+
+把某个已有会话切换到另一个模型，常与官方 `session_send_message` 配合：先换模型，再发消息。
+
+- `session_id`：目标会话 id；已归档或属于子智能体路由的会话会被拒绝。
+- `model`：`provider/model`。
+- `reasoning_effort` 可选；不填按适配器默认，不继承该会话之前的 effort。
+- 只改这一个会话（通过 Agent 自己的 `model.select()` 写入该会话日志），**不会改动新建会话的默认模型**。
+
+**为什么不直接调 `sessionController.selectModel()`**：官方那个方法在记录会话选择的同时，还会在后台调用 `agentDefaultModel.saveSelection()`，把默认模型持久化到 profile 补丁层，从而改变之后所有新建会话的起步模型。本工具改为镜像它的校验步骤（`llm.isModelInCatalog` + `llm.resolveCallConfig`）后直接调用 `agent.model.select()`，不触碰默认模型。
 
 ### 热重载
 
-`workspace_create_session` 在插件自己的作用域里用 `ctx.tools.register()` 注册；开关关闭时注销、开启时重新注册，由插件的配置更新事件驱动。注册与注销本身会通知工具根，所以开关**改完立即生效**，下一个模型步就能看到（或看不到）该工具，不需要重启，也不需要重载插件。
+`workspace_create_session` 与 `session_select_model` 都在插件自己的作用域里用 `ctx.tools.register()` 注册；开关关闭时注销、开启时重新注册，由插件的配置更新事件驱动。注册与注销本身会通知工具根，所以开关**改完立即生效**，下一个模型步就能看到（或看不到）该工具，不需要重启，也不需要重载插件。
 
 两处坑值得记住：DSH 0.3 移除了注册时的 `{ when }` 激活条件，开关必须自己管理注册/注销；`.volatile()` 字段在 Host 侧是 `{ get() }` 冻结引用，直接与 `true` 比较永远是 false，必须经 `.get()` 解包。
 
 ## 安装
 
 ```
-dsh plugin --profile <profile> add github:JackGuo0310/dsh-recent-sessions#v0.8.6
+dsh plugin --profile <profile> add github:JackGuo0310/dsh-recent-sessions#v0.9.0
 ```
 
 安装后重启 DSH。左侧栏工作区下方即出现「最近」分组；设置在 设置 →「最近会话」；助手回复里的文件引用可以右键。
