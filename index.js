@@ -275,7 +275,7 @@ function fieldOf(source, key) {
 }
 
 /**
- * Register the two optional Session tools this plugin can contribute.
+ * Register the optional Session tools this plugin can contribute.
  *
  * Both are registered from the plugin's own context and kept in line with the
  * config by a listener: DSH 0.3 removed the step-time `{ when }` condition, so
@@ -299,6 +299,8 @@ function registerTools(ctx, config) {
    */
   // `effectiveConfig` can be an empty object before the first volatile write
   // publishes, so an object with no keys falls back to what activation received.
+  // A volatile-only write keeps this object and mutates its reference values in
+  // place (`updateVolatile`), so `fieldOf` reads the new switch state here.
   const live = () => {
     const current = ctx.fiber?.effectiveConfig;
     if (current !== undefined && current !== null && Object.keys(current).length > 0) return current;
@@ -610,30 +612,22 @@ function registerTools(ctx, config) {
     }
   };
 
-  // Every settings write lands as a config update on this fiber, so re-syncing
-  // from that event is what makes a flip take effect without a reload. The chain
-  // continues untouched: this listener only observes.
-  ctx.on('internal/update', (_fiber, _config, next) => {
-    // A waterfall listener must forward to `next()`; the argument is optional in
-    // some compositions, so an absent chain simply syncs and returns.
-    if (typeof next !== 'function') {
-      sync();
-      return undefined;
-    }
-    const result = next();
-    if (result === undefined) {
-      sync();
-      return undefined;
-    }
-    return Promise.resolve(result).then((value) => {
-      sync();
-      return value;
-    }, (reason) => {
-      // A failed update leaves the previous registrations in place; rethrowing
-      // keeps the failure visible to whoever wrote the config.
-      throw reason;
-    });
-  });
+  // A settings write that touches only `.volatile()` fields never reaches the
+  // fiber's `internal/update` waterfall: `Entry.update` detects the
+  // volatile-only change, `_commitVolatile()` updates the existing reference
+  // objects in place, and the loader then emits `loader/volatile-update` on
+  // this fiber's context. That event is the only signal those switches write
+  // back — without listening for it the page can save `toolsSelectModel: true`
+  // while the tools stay unregistered until the next restart.
+  //
+  // A change that also touches an ordinary config value goes through the
+  // normal update path and restarts this fiber instead, so `apply` runs again
+  // and the `sync()` below re-reads everything; no `internal/update` listener
+  // is needed. (And on Cordis 4.2.1 its arguments are `(config, next)`, not
+  // `(fiber, config, next)`, while `ctx.fiber.effectiveConfig` still holds
+  // the pre-update object inside that waterfall — reading it there would be
+  // wrong for either reason.)
+  ctx.on('loader/volatile-update', () => { sync(); });
 
   // Fibre teardown disposes the registrations with the context; clearing the
   // map keeps a later sync from calling a stale disposer.

@@ -138,14 +138,14 @@
 
 ### 热重载
 
-`workspace_create_session`、`session_select_model`、`session_list_models` 都在插件自己的作用域里用 `ctx.tools.register()` 注册；开关关闭时注销、开启时重新注册，由插件的配置更新事件驱动。注册与注销本身会通知工具根，所以开关**改完立即生效**，下一个模型步就能看到（或看不到）该工具，不需要重启，也不需要重载插件。
+`workspace_create_session`、`session_select_model`、`session_list_models` 都在插件自己的作用域里用 `ctx.tools.register()` 注册；开关关闭时注销、开启时重新注册，由插件监听 `loader/volatile-update` 事件驱动。只有 `.volatile()` 字段变化时，loader 直接就地更新配置引用并发出该事件，**不经过 `internal/update` 瀑布**（cordis-plugin-loader `_commitVolatile`）；连同普通字段一起变化时才走普通更新、重启本纤维并重新 `apply`。注册与注销本身会通知工具根，所以开关**改完立即生效**，下一个模型步就能看到（或看不到）该工具，不需要重启，也不需要重载插件。
 
-两处坑值得记住：DSH 0.3 移除了注册时的 `{ when }` 激活条件，开关必须自己管理注册/注销；`.volatile()` 字段在 Host 侧是 `{ get() }` 冻结引用，直接与 `true` 比较永远是 false，必须经 `.get()` 解包。
+三处坑值得记住：DSH 0.3 移除了注册时的 `{ when }` 激活条件，开关必须自己管理注册/注销；`.volatile()` 字段在 Host 侧是 `{ get() }` 冻结引用，直接与 `true` 比较永远是 false，必须经 `.get()` 解包；`internal/update` 在 Cordis 4.2.1 里监听器签名是 `(config, next)`，且纯 volatile 更新根本不会触发它，只听它会导致开关不生效。
 
 ## 安装
 
 ```
-dsh plugin --profile <profile> add github:JackGuo0310/dsh-recent-sessions#v0.10.0
+dsh plugin --profile <profile> add github:JackGuo0310/dsh-recent-sessions#v0.10.1
 ```
 
 安装后重启 DSH。左侧栏工作区下方即出现「最近」分组；设置在 设置 →「最近会话」；助手回复里的文件引用可以右键。
