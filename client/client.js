@@ -64,8 +64,8 @@ window.__ModuleLoader__.load({
 const VERSION_META = Object.freeze(
   {
     "repoName": "@jackguo0310/dsh-recent-sessions",
-    "tag": "v0.10.1",
-    "describe": "v0.10.1",
+    "tag": "v0.10.2",
+    "describe": "v0.10.2",
     "commit": null
   }
 );

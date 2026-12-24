@@ -145,12 +145,12 @@
 ## 安装
 
 ```
-dsh plugin --profile <profile> add github:JackGuo0310/dsh-recent-sessions#v0.10.1
+dsh plugin --profile <profile> add github:JackGuo0310/dsh-recent-sessions#v0.10.2
 ```
 
 安装后重启 DSH。左侧栏工作区下方即出现「最近」分组；设置在 设置 →「最近会话」；助手回复里的文件引用可以右键。
 
-**版本对应**：v0.7.0 起要求 DSH `^0.3.0-alpha.1`（`engines.dsh`）。0.2.x 的 DSH 请用 v0.6.1。0.3.0 里工具激活条件、桌面文件 Remote 命名空间都变了，v0.7.0 已按新接口改写。
+**版本对应**：v0.7.0–v0.10.1 要求 DSH `^0.3.0-alpha.1`（`engines.dsh`）；v0.10.2 起放宽为 `^0.3.0-alpha.1 || ^0.4.0-alpha.1`，同时支持 0.4.0-alpha.1（所用工具注册、会话控制、Remote 命名空间、菜单基元接口在 0.4 中均保留）。0.2.x 的 DSH 请用 v0.6.1。0.3.0 里工具激活条件、桌面文件 Remote 命名空间都变了，v0.7.0 已按新接口改写。
 
 ## 开发
 
